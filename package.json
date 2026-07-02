@@ -19,6 +19,7 @@
     "dev:web": "npm run dev -w @free-worker/web",
     "start": "node packages/server/dist/main.js",
     "typecheck": "tsc -b packages/core packages/server packages/web --pretty",
+    "pretest": "npm run build -w @free-worker/core",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint . --ext .ts,.tsx"
