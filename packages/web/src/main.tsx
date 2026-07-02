@@ -17,6 +17,7 @@ import { ContentPage } from './pages/ContentPage.js';
 import { AuditPage } from './pages/AuditPage.js';
 import { TaxReportPage } from './pages/TaxReportPage.js';
 import { InvoicePrintPage } from './pages/InvoicePrintPage.js';
+import { QuotePrintPage } from './pages/QuotePrintPage.js';
 import { QuotesPage } from './pages/QuotesPage.js';
 import { RecurringBillingPage } from './pages/RecurringBillingPage.js';
 import './styles.css';
@@ -40,6 +41,7 @@ const router = createBrowserRouter([
       { path: 'audit', element: <AuditPage /> },
       { path: 'tax', element: <TaxReportPage /> },
       { path: 'quotes', element: <QuotesPage /> },
+      { path: 'quotes/:id/print', element: <QuotePrintPage /> },
       { path: 'recurring', element: <RecurringBillingPage /> },
       { path: 'invoice/:orderId', element: <InvoicePrintPage /> },
       { path: 'settings', element: <SettingsPage /> },

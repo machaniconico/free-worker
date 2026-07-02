@@ -519,6 +519,14 @@ export function QuotesPage() {
                         編集
                       </button>
 
+                      <a
+                        className="btn"
+                        href={`/quotes/${q.id}/print`}
+                        style={{ fontSize: 12, padding: '4px 10px', textDecoration: 'none' }}
+                      >
+                        印刷
+                      </a>
+
                       {/* 注文変換ボタン: accepted のみ */}
                       {q.status === 'accepted' && (
                         <button
