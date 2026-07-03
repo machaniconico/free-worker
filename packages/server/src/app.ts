@@ -22,6 +22,7 @@ import { legalRoutes } from './routes/legal.js';
 import { quotesRoutes } from './routes/quotes.js';
 import { recurringBillingRoutes } from './routes/recurring-billing.js';
 import { paymentsRoutes } from './routes/payments.js';
+import { metricsRoutes } from './routes/metrics.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -64,6 +65,7 @@ export function buildApp(config: ServerConfig, db?: DB): FastifyInstance {
   app.register(quotesRoutes);
   app.register(recurringBillingRoutes);
   app.register(paymentsRoutes, { prefix: '/api/payments' });
+  app.register(metricsRoutes);
 
   // ビルド済みSPAがあれば静的配信(オフライン動作)。無ければAPIのみ。
   if (existsSync(config.webDistDir)) {

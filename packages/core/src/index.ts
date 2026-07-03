@@ -32,6 +32,7 @@ export * from './services/quotes.js';
 export * from './services/ar-aging.js';
 export * from './services/recurring-billing.js';
 export * from './services/payments.js';
+export * from './services/subscription-metrics.js';
 
 // シード
 export * from './seed/checklist.js';

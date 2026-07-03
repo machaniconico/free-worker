@@ -63,6 +63,17 @@ interface Agenda {
   alerts: AgendaAlert[];
 }
 
+interface SubscriptionMetrics {
+  mrr: number;
+  activeCount: number;
+  newCount: number;
+  endedCount: number;
+  churnRatePercent: number;
+  monthlySales: number;
+  monthlyExpenses: number;
+  grossProfit: number;
+}
+
 function fmtYen(n: number) {
   return n.toLocaleString('ja-JP') + '円';
 }
@@ -105,6 +116,9 @@ export function DashboardPage() {
   const [agendaError, setAgendaError] = useState<string | null>(null);
   const [aging, setAging] = useState<AgingReport | null>(null);
   const [agingError, setAgingError] = useState<string | null>(null);
+  const [subscriptionMetrics, setSubscriptionMetrics] = useState<SubscriptionMetrics | null>(null);
+  const [subscriptionMetricsError, setSubscriptionMetricsError] = useState<string | null>(null);
+  const [subscriptionMetricsLoading, setSubscriptionMetricsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -139,6 +153,18 @@ export function DashboardPage() {
       })
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setLoading(false));
+  }, [month]);
+
+  useEffect(() => {
+    setSubscriptionMetricsLoading(true);
+    setSubscriptionMetricsError(null);
+    api.get<SubscriptionMetrics>(`/api/metrics/subscriptions?month=${month}`)
+      .then(setSubscriptionMetrics)
+      .catch((e: unknown) => {
+        setSubscriptionMetrics(null);
+        setSubscriptionMetricsError(String(e));
+      })
+      .finally(() => setSubscriptionMetricsLoading(false));
   }, [month]);
 
   const grossProfit =
@@ -218,6 +244,35 @@ export function DashboardPage() {
 
       {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
       {loading && <p style={{ color: 'var(--muted)', marginTop: 12 }}>読み込み中…</p>}
+      {subscriptionMetricsError && (
+        <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 12 }}>
+          サブスク指標取得エラー: {subscriptionMetricsError}
+        </p>
+      )}
+      {subscriptionMetricsLoading && (
+        <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 12 }}>サブスク指標を読み込み中…</p>
+      )}
+
+      {subscriptionMetrics && (
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">MRR</div>
+            <div className="kpi-value">{fmtYen(subscriptionMetrics.mrr)}</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">アクティブ契約数</div>
+            <div className="kpi-value">{subscriptionMetrics.activeCount}件</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">当月解約</div>
+            <div className="kpi-value">{subscriptionMetrics.endedCount}件</div>
+          </div>
+          <div className="kpi-card accent-green">
+            <div className="kpi-label">粗利</div>
+            <div className="kpi-value">{fmtYen(subscriptionMetrics.grossProfit)}</div>
+          </div>
+        </div>
+      )}
 
       {!loading && sales && (
         <div className="kpi-grid">
