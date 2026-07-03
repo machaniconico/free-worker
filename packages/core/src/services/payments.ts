@@ -1,5 +1,6 @@
 import { writeAudit } from '../audit.js';
 import type { DB } from '../db/connection.js';
+import { parseIsoDate } from '../util/dates.js';
 import { nullableText, requirePositiveInteger, requireText } from '../util/validate.js';
 
 export interface PaymentRecord {
@@ -41,6 +42,7 @@ interface PaymentOrderRow {
   id: number;
   subtotal_tax_included: number;
   payment_status: string;
+  refund_status: string;
 }
 
 const PAYMENT_ENTITY = 'payment_record';
@@ -52,11 +54,26 @@ export class PaymentOrderNotFoundError extends Error {
   }
 }
 
+export class PaymentTerminalOrderError extends Error {
+  constructor(orderId: number, reason: 'cancelled' | 'refunded') {
+    super(`cannot record payment for ${reason} order: ${orderId}`);
+    this.name = 'PaymentTerminalOrderError';
+  }
+}
+
+export class PaymentInvalidPaidOnError extends Error {
+  constructor(paidOn: string) {
+    super(`invalid paidOn date: ${paidOn}`);
+    this.name = 'PaymentInvalidPaidOnError';
+  }
+}
+
 export function recordPayment(db: DB, input: RecordPaymentInput, actor = 'local_user'): PaymentRecord {
   const payload = normalizeRecordPayment(input);
   return db.transaction(() => {
     const order = getPaymentOrder(db, payload.orderId);
     if (!order) throw new PaymentOrderNotFoundError(payload.orderId);
+    rejectTerminalOrder(order);
 
     const result = db
       .prepare(
@@ -109,9 +126,11 @@ export function paymentSummaryForOrder(db: DB, orderId: number): PaymentSummary 
 }
 
 function normalizeRecordPayment(input: RecordPaymentInput): Required<RecordPaymentInput> {
+  const paidOn = requireText(input.paidOn, 'paidOn');
+  validatePaidOn(paidOn);
   return {
     orderId: requirePositiveInteger(input.orderId, 'orderId'),
-    paidOn: requireText(input.paidOn, 'paidOn'),
+    paidOn,
     amount: requirePositiveInteger(input.amount, 'amount'),
     method: nullableText(input.method),
     note: nullableText(input.note),
@@ -119,6 +138,7 @@ function normalizeRecordPayment(input: RecordPaymentInput): Required<RecordPayme
 }
 
 function refreshOrderPaymentStatus(db: DB, order: PaymentOrderRow): void {
+  if (isTerminalOrder(order)) return;
   const paidTotal = paidTotalForOrder(db, order.id);
   const nextStatus = paidTotal >= order.subtotal_tax_included ? 'paid' : order.payment_status === 'paid' ? 'pending' : order.payment_status;
   db.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').run(nextStatus, order.id);
@@ -134,9 +154,27 @@ function paidTotalForOrder(db: DB, orderId: number): number {
 function getPaymentOrder(db: DB, orderId: number): PaymentOrderRow | null {
   return (
     (db
-      .prepare('SELECT id, subtotal_tax_included, payment_status FROM orders WHERE id = ?')
+      .prepare('SELECT id, subtotal_tax_included, payment_status, refund_status FROM orders WHERE id = ?')
       .get(orderId) as PaymentOrderRow | undefined) ?? null
   );
+}
+
+function validatePaidOn(paidOn: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) throw new PaymentInvalidPaidOnError(paidOn);
+  try {
+    parseIsoDate(paidOn);
+  } catch {
+    throw new PaymentInvalidPaidOnError(paidOn);
+  }
+}
+
+function rejectTerminalOrder(order: PaymentOrderRow): void {
+  if (order.payment_status === 'cancelled') throw new PaymentTerminalOrderError(order.id, 'cancelled');
+  if (order.refund_status === 'refunded') throw new PaymentTerminalOrderError(order.id, 'refunded');
+}
+
+function isTerminalOrder(order: PaymentOrderRow): boolean {
+  return order.payment_status === 'cancelled' || order.refund_status === 'refunded';
 }
 
 function getPayment(db: DB, id: number): PaymentRecord | null {

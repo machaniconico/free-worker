@@ -236,6 +236,32 @@ describe('sales service', () => {
     expect(aug!.orderCount).toBe(2);
     db.close();
   });
+
+  it('入金のある注文を削除すると payment_records も同一トランザクションで消える', () => {
+    const db = bootstrap({ filename: ':memory:' });
+    const order = createOrder(db, {
+      orderNo: 'ORD-PAY-DELETE-001',
+      orderedAt: '2026-06-20',
+      channel: 'direct',
+      subtotalTaxIncluded: 10_000,
+      taxAmount: 909,
+    });
+    db.prepare('INSERT INTO payment_records (order_id, paid_on, amount, method, note) VALUES (?, ?, ?, ?, ?)').run(
+      order.id,
+      '2026-06-21',
+      10_000,
+      'bank',
+      null,
+    );
+
+    expect(deleteOrder(db, order.id)).toBe(true);
+    expect(getOrder(db, order.id)).toBeNull();
+    const remainingPayments = db
+      .prepare('SELECT COUNT(*) AS count FROM payment_records WHERE order_id = ?')
+      .get(order.id) as { count: number };
+    expect(remainingPayments.count).toBe(0);
+    db.close();
+  });
 });
 
 describe('金額・数量バリデーション (characterization)', () => {

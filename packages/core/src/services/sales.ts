@@ -221,6 +221,7 @@ export function deleteOrder(db: DB, id: number, actor = 'local_user'): boolean {
   db.transaction(() => {
     writeAudit(db, { actor, action: 'delete', entityType: ORDER_ENTITY, entityId: id, before });
     db.prepare('DELETE FROM invoices WHERE order_id = ?').run(id);
+    db.prepare('DELETE FROM payment_records WHERE order_id = ?').run(id);
     db.prepare('DELETE FROM orders WHERE id = ?').run(id);
   })();
   return true;

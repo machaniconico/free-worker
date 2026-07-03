@@ -81,6 +81,14 @@ describe('paymentsRoutes', () => {
     });
     expect(badDate.statusCode).toBe(400);
 
+    const impossibleDate = await app.inject({
+      method: 'POST',
+      url: '/api/payments',
+      payload: { orderId, paidOn: '2026-13-45', amount: 1 },
+    });
+    expect(impossibleDate.statusCode).toBe(400);
+    expect(impossibleDate.json().error).toBe('invalid_paid_on');
+
     const missingOrder = await app.inject({
       method: 'POST',
       url: '/api/payments',
@@ -88,6 +96,41 @@ describe('paymentsRoutes', () => {
     });
     expect(missingOrder.statusCode).toBe(404);
     expect(missingOrder.json().error).toBe('order_not_found');
+  });
+
+  it('cancelled/refunded 注文への入金記録を 4xx で拒否し status を上書きしない', async () => {
+    const cancelledOrderId = seedOrder(db, {
+      orderNo: 'PAY-ROUTE-CANCELLED-001',
+      total: 10_000,
+      paymentStatus: 'cancelled',
+    });
+    const refundedOrderId = seedOrder(db, {
+      orderNo: 'PAY-ROUTE-REFUNDED-001',
+      total: 10_000,
+      paymentStatus: 'pending',
+      refundStatus: 'refunded',
+    });
+
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: '/api/payments',
+      payload: { orderId: cancelledOrderId, paidOn: '2026-06-20', amount: 10_000 },
+    });
+    expect(cancelled.statusCode).toBeGreaterThanOrEqual(400);
+    expect(cancelled.statusCode).toBeLessThan(500);
+    expect(cancelled.json().error).toBe('terminal_order');
+
+    const refunded = await app.inject({
+      method: 'POST',
+      url: '/api/payments',
+      payload: { orderId: refundedOrderId, paidOn: '2026-06-20', amount: 10_000 },
+    });
+    expect(refunded.statusCode).toBeGreaterThanOrEqual(400);
+    expect(refunded.statusCode).toBeLessThan(500);
+    expect(refunded.json().error).toBe('terminal_order');
+
+    expect(paymentStatus(db, cancelledOrderId)).toBe('cancelled');
+    expect(paymentStatus(db, refundedOrderId)).toBe('pending');
   });
 
   it('GET と DELETE の不正IDを 4xx にする', async () => {
@@ -105,11 +148,14 @@ describe('paymentsRoutes', () => {
   });
 });
 
-function seedOrder(db: DB, input: { orderNo: string; total: number; paymentStatus: string }): number {
+function seedOrder(
+  db: DB,
+  input: { orderNo: string; total: number; paymentStatus: string; refundStatus?: string },
+): number {
   const result = db
     .prepare(
-      `INSERT INTO orders (order_no, ordered_at, channel, subtotal_tax_included, tax_amount, payment_status)
-       VALUES (@orderNo, @orderedAt, @channel, @total, @taxAmount, @paymentStatus)`,
+      `INSERT INTO orders (order_no, ordered_at, channel, subtotal_tax_included, tax_amount, payment_status, refund_status)
+       VALUES (@orderNo, @orderedAt, @channel, @total, @taxAmount, @paymentStatus, @refundStatus)`,
     )
     .run({
       orderNo: input.orderNo,
@@ -118,6 +164,7 @@ function seedOrder(db: DB, input: { orderNo: string; total: number; paymentStatu
       total: input.total,
       taxAmount: 909,
       paymentStatus: input.paymentStatus,
+      refundStatus: input.refundStatus ?? 'none',
     });
   return Number(result.lastInsertRowid);
 }

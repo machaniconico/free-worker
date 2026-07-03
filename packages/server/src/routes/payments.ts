@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import {
+  PaymentInvalidPaidOnError,
   PaymentOrderNotFoundError,
+  PaymentTerminalOrderError,
   deletePayment,
   listPaymentsByOrder,
   paymentSummaryForOrder,
@@ -46,6 +48,14 @@ export async function paymentsRoutes(app: FastifyInstance): Promise<void> {
         if (error instanceof PaymentOrderNotFoundError) {
           reply.code(404);
           return { error: 'order_not_found', message: error.message };
+        }
+        if (error instanceof PaymentTerminalOrderError) {
+          reply.code(409);
+          return { error: 'terminal_order', message: error.message };
+        }
+        if (error instanceof PaymentInvalidPaidOnError) {
+          reply.code(400);
+          return { error: 'invalid_paid_on', message: error.message };
         }
         reply.code(400);
         return invalidPayload(error);
