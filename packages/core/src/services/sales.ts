@@ -1,6 +1,7 @@
-import { writeAudit } from '../audit.js';
+import { backupDeletedRow, writeAudit } from '../audit.js';
 import type { DB } from '../db/connection.js';
 import { parseCsv, serializeCsv, type CsvRow } from '../util/csv.js';
+import { deleteOrderPaymentsInTransaction } from './payments.js';
 import { yearMonth } from '../util/dates.js';
 import {
   cellToInteger,
@@ -216,15 +217,16 @@ export function updateOrder(db: DB, id: number, input: UpdateOrderInput, actor =
 }
 
 export function deleteOrder(db: DB, id: number, actor = 'local_user'): boolean {
-  const before = getOrder(db, id);
-  if (!before) return false;
-  db.transaction(() => {
+  return db.transaction(() => {
+    const before = getOrder(db, id);
+    if (!before) return false;
+    backupDeletedRow(db, actor, ORDER_ENTITY, id, before);
     writeAudit(db, { actor, action: 'delete', entityType: ORDER_ENTITY, entityId: id, before });
     db.prepare('DELETE FROM invoices WHERE order_id = ?').run(id);
-    db.prepare('DELETE FROM payment_records WHERE order_id = ?').run(id);
+    deleteOrderPaymentsInTransaction(db, id, actor);
     db.prepare('DELETE FROM orders WHERE id = ?').run(id);
-  })();
-  return true;
+    return true;
+  }).immediate();
 }
 
 export function updatePaymentStatus(db: DB, id: number, status: PaymentStatus, actor = 'local_user'): Order | null {

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
+import { useToast } from '../components/ToastProvider.js';
+import { formatYenPrint, toJapaneseError } from '../lib/format.js';
 
 interface InvoiceItem {
   productTitle: string;
@@ -26,23 +28,46 @@ interface InvoiceView {
   totalTaxIncluded: number;
 }
 
-function fmtYen(n: number) {
-  return '¥' + n.toLocaleString('ja-JP');
-}
-
 export function InvoicePrintPage() {
   const { orderId } = useParams<{ orderId: string }>();
+  const toast = useToast();
   const [invoice, setInvoice] = useState<InvoiceView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [printError, setPrintError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!orderId) return;
     api.get<InvoiceView>(`/api/invoices/${orderId}/view`)
       .then(setInvoice)
-      .catch((e: unknown) => setError(String(e)))
+      .catch((e: unknown) => setError(toJapaneseError(e)))
       .finally(() => setLoading(false));
   }, [orderId]);
+
+  const copyDeliveryMessage = async () => {
+    if (!invoice) return;
+    const lines = [
+      `${invoice.buyer.name ?? 'ご担当者様'} 御中`,
+      '',
+      'いつもお世話になっております。',
+      `${invoice.issuer.name}です。`,
+      '',
+      `${invoice.qualified ? '適格請求書' : '請求書'}をお送りいたしますので、ご確認のほどよろしくお願いいたします。`,
+      '',
+      ...(invoice.order.orderNo ? [`・注文番号: ${invoice.order.orderNo}`] : []),
+      ...(invoice.order.orderedAt ? [`・発行日: ${invoice.order.orderedAt}`] : []),
+      `・ご請求金額（税込）: ${formatYenPrint(invoice.totalTaxIncluded)}`,
+      '',
+      'ご不明点がございましたらお知らせください。',
+      '引き続きよろしくお願いいたします。',
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast.success('送付文面をクリップボードにコピーしました。');
+    } catch {
+      toast.error('クリップボードへのコピーに失敗しました。');
+    }
+  };
 
   if (loading) return <p style={{ padding: 32, color: 'var(--muted)' }}>読み込み中…</p>;
   if (error) return <p style={{ padding: 32, color: 'var(--danger)' }}>エラー: {error}</p>;
@@ -52,10 +77,17 @@ export function InvoicePrintPage() {
     <div className="invoice-wrap">
       {/* Screen-only header: print button + nav hint */}
       <div className="invoice-screen-header">
-        <button className="btn primary" onClick={() => window.print()}>
+        <button type="button" className="btn primary" onClick={() => {
+          setPrintError(null);
+          void api.printCurrentView().catch((problem: unknown) => setPrintError(toJapaneseError(problem)));
+        }}>
           印刷 / PDF保存
         </button>
-        <a href="/sales" className="btn" style={{ marginLeft: 8 }}>← 売上一覧に戻る</a>
+        <button type="button" className="btn" onClick={() => void copyDeliveryMessage()}>
+          送付文面をコピー
+        </button>
+        <Link to="/sales" className="btn">← 売上一覧に戻る</Link>
+        {printError && <p className="error" role="alert" style={{ margin: 0 }}>{printError}</p>}
       </div>
 
       {/* Unqualified warning */}
@@ -66,7 +98,7 @@ export function InvoicePrintPage() {
       )}
 
       {/* Invoice body */}
-      <div className="invoice-body">
+      <div className="invoice-body paper-sheet">
         <h1 className="invoice-title">
           {invoice.qualified ? '適格請求書' : '請求書'}
         </h1>
@@ -111,8 +143,8 @@ export function InvoicePrintPage() {
               <tr key={i}>
                 <td>{item.productTitle}</td>
                 <td style={{ textAlign: 'center' }}>{item.quantity}</td>
-                <td style={{ textAlign: 'right' }}>{fmtYen(item.unitPriceTaxIncluded)}</td>
-                <td style={{ textAlign: 'right' }}>{fmtYen(item.subtotalTaxIncluded)}</td>
+                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.unitPriceTaxIncluded)}</td>
+                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.subtotalTaxIncluded)}</td>
                 <td style={{ textAlign: 'center' }}>{item.taxRate}%</td>
               </tr>
             ))}
@@ -126,8 +158,8 @@ export function InvoicePrintPage() {
             {invoice.taxRateBreakdown.map((row, i) => (
               <div key={i} className="invoice-breakdown-row">
                 <span>{row.taxRate}% 対象</span>
-                <span>{fmtYen(row.taxableAmountTaxIncluded)}</span>
-                <span>消費税 {fmtYen(row.taxAmount)}</span>
+                <span>{formatYenPrint(row.taxableAmountTaxIncluded)}</span>
+                <span>消費税 {formatYenPrint(row.taxAmount)}</span>
               </div>
             ))}
           </div>
@@ -136,7 +168,7 @@ export function InvoicePrintPage() {
         {/* Total */}
         <div className="invoice-total">
           <span>合計(税込)</span>
-          <strong>{fmtYen(invoice.totalTaxIncluded)}</strong>
+          <strong>{formatYenPrint(invoice.totalTaxIncluded)}</strong>
         </div>
       </div>
     </div>

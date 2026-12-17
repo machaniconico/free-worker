@@ -1,7 +1,10 @@
 node_modules/
 dist/
+target/
+src-tauri/gen/
 *.tsbuildinfo
 coverage/
+*.fwbak
 
 # ローカルデータ(顧客データ・DB・添付・バックアップは絶対にコミットしない)
 /data/

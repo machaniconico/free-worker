@@ -1,0 +1,69 @@
+{
+  "maxNodeMigration": 16,
+  "files": [
+    {
+      "name": "0001_init.sql",
+      "sha256": "c8d9d601f1ca9a9ae728ba5869e391c7f03906ab51323a475a055aee930d6de1"
+    },
+    {
+      "name": "0002_app_extensions.sql",
+      "sha256": "3e38a9d1ac756e02a90a13c0d3d32f6d12412e4fa4999d56afdc528f433e3edf"
+    },
+    {
+      "name": "0003_withholding_tax.sql",
+      "sha256": "00c11fc53aca892da66972cb2be112984c80a4c556ccd77ad0ca766fc17366b6"
+    },
+    {
+      "name": "0004_quotes.sql",
+      "sha256": "bb028220c621f5a7d57ad9a9a4a270ac80ba7e37ead5630efa3e76a38aee5a2f"
+    },
+    {
+      "name": "0005_recurring_billings.sql",
+      "sha256": "4f7ac5af1e667b233af8d43425be57da32cb688c3dff3545ed8bfea41abe81cf"
+    },
+    {
+      "name": "0006_payment_records.sql",
+      "sha256": "53eff81a1fd90fe89c43909b4bcbe2dc1822e838fa17c668194f50d5e6ce37df"
+    },
+    {
+      "name": "0007_rule_packs.sql",
+      "sha256": "54319df5c7484ce79526b64bdeab60d16329abafd4220c5c5bf5459b26d7db39"
+    },
+    {
+      "name": "0008_tax_calendar_deductions_reserves.sql",
+      "sha256": "09b61de0574694e1d17703e17155976cb838a2ac36b6a9f36f6070f5e6dcc1f7"
+    },
+    {
+      "name": "0009_ebookkeeping_attachments.sql",
+      "sha256": "643c47fcee2cf0c6c28997c1bbfb032806e20a18966fdd36efcb6b63805f3d67"
+    },
+    {
+      "name": "0010_expense_tax_and_payment_fees.sql",
+      "sha256": "3d3bf9da0c2bba63bd516fb90c6c431bf0ec82a3f9df28ab13efee73edd98ade"
+    },
+    {
+      "name": "0011_fixed_assets_and_documents.sql",
+      "sha256": "4f514b356164af5e588a1e2b8cc9eede06f7d29833c21e8e4aee32ff14c81aa7"
+    },
+    {
+      "name": "0012_cashflow_and_subcontractors.sql",
+      "sha256": "123b85e15273eaa51f753372049d6dd68d34facb66fda085d3cd7a3d8890c87d"
+    },
+    {
+      "name": "0013_accounting_mappings.sql",
+      "sha256": "8f872381c740ce7486cebf434ff26906f93f6b367de85603fa3f278301958a8f"
+    },
+    {
+      "name": "0014_sidejob_and_payroll.sql",
+      "sha256": "d330a6874d33e3f6fcffb3386e0e1582287e7c3099629631733186324acbd984"
+    },
+    {
+      "name": "0015_subcontract_terms.sql",
+      "sha256": "61fb7048b7c695d97a5584c91a87dab007252e95f3d2d334b6743645c9587432"
+    },
+    {
+      "name": "0016_received_report_resolution.sql",
+      "sha256": "7a334e44b9295a2041d23a33b70d5cbbc327f856d4f4e41b2860c48f08c8c4df"
+    }
+  ]
+}

@@ -13,9 +13,14 @@ export interface BootstrapOptions extends OpenDbOptions {
  */
 export function bootstrap(opts: BootstrapOptions): DB {
   const db = openDb(opts);
-  migrate(db);
-  if (opts.seed ?? true) {
-    seedSources(db);
+  try {
+    migrate(db);
+    if (opts.seed ?? true) {
+      seedSources(db);
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
   }
-  return db;
 }

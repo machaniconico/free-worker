@@ -40,3 +40,9 @@ docs/             spec / data_model / compliance_sources / threat_model / refere
 - クラウドLLM/有料API呼び出しの実装(配線=アダプタIFのみ可、既定OFF)。
 - スクラッチの `*.probe.*` / `any` まみれの検証ファイルを作業ツリーに残す。
 - 既存の合意済みスキーマ列の破壊的変更(マイグレーションで追加する)。
+
+## Single Runtime
+
+製品の実行環境は Tauri + Rust。新機能・本復元は Rust 側に実装し、旧 Node 版は互換性検証と保守に限定する。同じ DB での同時起動は禁止。
+`packages/core/migrations/` は 0001〜0016 で凍結し、0017 以降は `crates/core/migrations/` にのみ追加する。旧 Node 版から新しい DB を開かない。
+金額計算は Rust の `util/money.rs` に集約し、旧版との互換性を `fixtures/parity/` の独立した整数演算の期待値で検証する。

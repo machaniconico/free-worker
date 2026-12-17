@@ -1,5 +1,6 @@
-import { writeAudit } from '../audit.js';
+import { backupDeletedRow, writeAudit } from '../audit.js';
 import type { DB } from '../db/connection.js';
+import { deleteExpense } from './expenses.js';
 import { parseIsoDate } from '../util/dates.js';
 import { nullableText, requirePositiveInteger, requireText } from '../util/validate.js';
 
@@ -36,11 +37,12 @@ interface PaymentRecordRow {
   method: string | null;
   note: string | null;
   created_at: string;
+  fee_expense_id: number | null;
 }
 
 interface PaymentOrderRow {
   id: number;
-  subtotal_tax_included: number;
+  subtotal_tax_included: bigint;
   payment_status: string;
   refund_status: string;
 }
@@ -82,7 +84,7 @@ export function recordPayment(db: DB, input: RecordPaymentInput, actor = 'local_
       )
       .run(payload);
     const created = getPaymentOrThrow(db, Number(result.lastInsertRowid));
-    refreshOrderPaymentStatus(db, order);
+    refreshOrderPaymentStatus(db, order, actor);
     writeAudit(db, { actor, action: 'create', entityType: PAYMENT_ENTITY, entityId: created.id, after: created });
     return created;
   })();
@@ -100,28 +102,44 @@ export function listPaymentsByOrder(db: DB, orderId: number): PaymentRecord[] {
 
 export function deletePayment(db: DB, id: number, actor = 'local_user'): boolean {
   const paymentId = requirePositiveInteger(id, 'id');
-  const before = getPayment(db, paymentId);
-  if (!before) return false;
   return db.transaction(() => {
-    const order = getPaymentOrder(db, before.orderId);
-    if (!order) throw new PaymentOrderNotFoundError(before.orderId);
-    writeAudit(db, { actor, action: 'delete', entityType: PAYMENT_ENTITY, entityId: paymentId, before });
-    db.prepare('DELETE FROM payment_records WHERE id = ?').run(paymentId);
-    refreshOrderPaymentStatus(db, order);
+    const row = db.prepare('SELECT * FROM payment_records WHERE id = ?').get(paymentId) as PaymentRecordRow | undefined;
+    if (!row) return false;
+    const order = getPaymentOrder(db, row.order_id);
+    if (!order) throw new PaymentOrderNotFoundError(row.order_id);
+    deletePaymentRow(db, row, actor);
+    refreshOrderPaymentStatus(db, order, actor);
     return true;
-  })();
+  }).immediate();
+}
+
+/** Caller owns the order deletion transaction. */
+export function deleteOrderPaymentsInTransaction(db: DB, orderId: number, actor: string): void {
+  const rows = db.prepare('SELECT * FROM payment_records WHERE order_id = ? ORDER BY id').all(orderId) as PaymentRecordRow[];
+  for (const row of rows) deletePaymentRow(db, row, actor);
+}
+
+function deletePaymentRow(db: DB, row: PaymentRecordRow, actor: string): void {
+  const original = db.prepare('SELECT * FROM payment_records WHERE id = ?').safeIntegers().get(row.id);
+  backupDeletedRow(db, actor, PAYMENT_ENTITY, row.id, original);
+  writeAudit(db, { actor, action: 'delete', entityType: PAYMENT_ENTITY, entityId: row.id, before: mapPayment(row) });
+  db.prepare('DELETE FROM payment_records WHERE id = ?').run(row.id);
+  if (row.fee_expense_id != null && !deleteExpense(db, row.fee_expense_id, actor)) {
+    throw new Error('linked payment fee expense was not found');
+  }
 }
 
 export function paymentSummaryForOrder(db: DB, orderId: number): PaymentSummary {
   const normalizedOrderId = requirePositiveInteger(orderId, 'orderId');
   const order = getPaymentOrder(db, normalizedOrderId);
   if (!order) throw new PaymentOrderNotFoundError(normalizedOrderId);
-  const paidTotal = paidTotalForOrder(db, normalizedOrderId);
+  const { cash, settled } = paymentTotalsForOrder(db, normalizedOrderId);
+  const remaining = order.subtotal_tax_included - settled;
   return {
     orderId: normalizedOrderId,
-    orderTotal: order.subtotal_tax_included,
-    paidTotal,
-    unpaidAmount: Math.max(order.subtotal_tax_included - paidTotal, 0),
+    orderTotal: exactYen(order.subtotal_tax_included),
+    paidTotal: exactYen(cash),
+    unpaidAmount: exactYen(remaining > 0n ? remaining : 0n),
   };
 }
 
@@ -137,26 +155,45 @@ function normalizeRecordPayment(input: RecordPaymentInput): Required<RecordPayme
   };
 }
 
-function refreshOrderPaymentStatus(db: DB, order: PaymentOrderRow): void {
+function refreshOrderPaymentStatus(db: DB, order: PaymentOrderRow, actor: string): void {
   if (isTerminalOrder(order)) return;
-  const paidTotal = paidTotalForOrder(db, order.id);
-  const nextStatus = paidTotal >= order.subtotal_tax_included ? 'paid' : order.payment_status === 'paid' ? 'pending' : order.payment_status;
+  const { settled } = paymentTotalsForOrder(db, order.id);
+  const nextStatus = settled >= order.subtotal_tax_included
+    ? 'paid' : order.payment_status === 'paid' ? 'pending' : order.payment_status;
+  if (nextStatus === order.payment_status) return;
   db.prepare('UPDATE orders SET payment_status = ? WHERE id = ?').run(nextStatus, order.id);
+  writeAudit(db, {
+    actor, action: 'update', entityType: 'order', entityId: order.id,
+    before: { paymentStatus: order.payment_status }, after: { paymentStatus: nextStatus },
+  });
 }
 
-function paidTotalForOrder(db: DB, orderId: number): number {
-  const row = db.prepare('SELECT COALESCE(SUM(amount), 0) AS paidTotal FROM payment_records WHERE order_id = ?').get(orderId) as
-    | { paidTotal: number }
-    | undefined;
-  return row?.paidTotal ?? 0;
+function paymentTotalsForOrder(db: DB, orderId: number): { cash: bigint; settled: bigint } {
+  const stmt = db.prepare(
+    'SELECT amount, fee_amount, withholding_applied FROM payment_records WHERE order_id = ?',
+  ).safeIntegers();
+  let cash = 0n;
+  let settled = 0n;
+  for (const row of stmt.iterate(orderId) as Iterable<{ amount: bigint; fee_amount: bigint; withholding_applied: bigint }>) {
+    cash += row.amount;
+    settled += row.amount + row.fee_amount + row.withholding_applied;
+  }
+  if (settled > 9_223_372_036_854_775_807n) throw new RangeError('消込金額が記録できる範囲を超えています');
+  return { cash, settled };
+}
+
+function exactYen(amount: bigint): number {
+  const value = Number(amount);
+  if (!Number.isSafeInteger(value)) throw new RangeError('合計金額が記録できる範囲を超えています');
+  return value;
 }
 
 function getPaymentOrder(db: DB, orderId: number): PaymentOrderRow | null {
-  return (
-    (db
-      .prepare('SELECT id, subtotal_tax_included, payment_status, refund_status FROM orders WHERE id = ?')
-      .get(orderId) as PaymentOrderRow | undefined) ?? null
-  );
+  const row = db
+    .prepare('SELECT id, subtotal_tax_included, payment_status, refund_status FROM orders WHERE id = ?')
+    .safeIntegers()
+    .get(orderId) as (Omit<PaymentOrderRow, 'id'> & { id: bigint }) | undefined;
+  return row ? { ...row, id: exactYen(row.id) } : null;
 }
 
 function validatePaidOn(paidOn: string): void {

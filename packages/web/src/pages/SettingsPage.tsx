@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, type AiConfig } from '../api.js';
+import { Link } from 'react-router-dom';
+import type { OptionalTaxFlags } from './SidejobPayrollPanel.js';
+import { api, isTauriDesktop, type AiConfig, type Health, type RulePackMeta } from '../api.js';
 
 const PROVIDERS: ReadonlyArray<{ value: AiConfig['provider']; label: string; hint: string }> = [
   { value: 'none', label: '無効(既定)', hint: 'AI補助を使わない。全機能はこのままで動きます。' },
@@ -28,6 +30,7 @@ export function SettingsPage() {
   return (
     <div>
       <h1>設定</h1>
+      {isTauriDesktop() && <StartupNotificationPanel />}
       <section className="card">
         <h2>AI補助(任意)</h2>
         <p className="lead">
@@ -69,6 +72,130 @@ export function SettingsPage() {
         <button className="btn primary" onClick={() => void save()}>保存</button>
         {saved && <span className="saved">保存しました</span>}
       </section>
+      {isTauriDesktop() && <OptionalTaxSettings />}
+      <SystemStatusPanel />
     </div>
   );
+}
+
+function SystemStatusPanel() {
+  const desktop = isTauriDesktop();
+  const [health, setHealth] = useState<Health | null>(null);
+  const [packYears, setPackYears] = useState<string>('確認中…');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .get<Health>('/api/health')
+      .then(setHealth)
+      .catch((e: unknown) => setError(String(e)));
+    if (desktop) {
+      api
+        .get<RulePackMeta[]>('/api/rule-packs')
+        .then((packs) => {
+          const years = [...new Set(packs.filter((p) => p.isActive).map((p) => p.fiscalYear))];
+          setPackYears(years.sort((a, b) => a - b).join('、') || '未登録');
+        })
+        .catch(() => setPackYears('取得できません'));
+    }
+  }, [desktop]);
+
+  return (
+    <section className="card">
+      <h2>稼働状況（システム情報）</h2>
+      {error && <p className="error" role="alert">稼働状況を取得できません。{error}</p>}
+      {health ? (
+        <ul className="kv">
+          <li><span>状態</span><b>{health.status}</b></li>
+          <li><span>オフライン動作</span><b>{health.offline ? 'はい' : 'いいえ'}</b></li>
+          <li><span>適用済みマイグレーション</span><b>{health.migrations}</b></li>
+          {desktop && <li><span>有効なルールパック年度</span><b>{packYears}</b></li>}
+        </ul>
+      ) : (
+        !error && <p className="muted">確認中…</p>
+      )}
+    </section>
+  );
+}
+
+function StartupNotificationPanel() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    api.get<{ enabled: boolean }>('/api/settings/startup-notification')
+      .then(({ enabled }) => setEnabled(enabled))
+      .catch(() => setError('起動時通知の設定を読み込めませんでした。'));
+  }, []);
+
+  async function update(enabled: boolean) {
+    setPending(true);
+    setError('');
+    setSaved(false);
+    try {
+      const updated = await api.put<{ enabled: boolean }>('/api/settings/startup-notification', { enabled });
+      setEnabled(updated.enabled);
+      setSaved(true);
+    } catch {
+      setError('起動時通知の設定を保存できませんでした。');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>起動時通知</h2>
+      <label className="field">
+        <span>期限のOS通知</span>
+        <input type="checkbox" checked={enabled === true} disabled={enabled === null || pending}
+          onChange={(e) => void update(e.target.checked)} />
+      </label>
+      <p className="lead">期限間近または超過があるとき、起動時に1日1回通知します。</p>
+      {saved && <p className="saved" role="status">保存しました</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function OptionalTaxSettings() {
+  const [profile, setProfile] = useState<OptionalTaxFlags | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void api.get<OptionalTaxFlags[]>('/api/profile').then((profiles) => {
+      if (active) setProfile(profiles[0] ?? null);
+    }).catch(() => { if (active) setError('事業プロフィールを読み込めませんでした。'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  return <section className="card">
+    <h2>副業・専従者給与</h2>
+    {loading && <p role="status">読み込み中…</p>}
+    {error && <p role="alert">{error}</p>}
+    {saved && <p role="status">設定を保存しました。</p>}
+    {!loading && !profile && !error && <p><Link to="/profile">事業プロフィールを登録</Link>すると設定できます。</p>}
+    {profile && <form onSubmit={(event) => {
+      event.preventDefault(); setBusy(true); setError(''); setSaved(false);
+      void api.put<OptionalTaxFlags>('/api/profile/' + profile.id, {
+        sideJobEnabled: profile.sideJobEnabled, payrollEnabled: profile.payrollEnabled,
+      }).then((next) => { setProfile(next); setSaved(true); })
+        .catch(() => setError('設定を保存できませんでした。')).finally(() => setBusy(false));
+    }}>
+      <fieldset className="form-grid" disabled={busy}>
+        <label><input type="checkbox" checked={profile.sideJobEnabled} onChange={(event) => {
+          setSaved(false); setProfile({ ...profile, sideJobEnabled: event.target.checked });
+        }} /> 副業・給与所得を有効にする</label>
+        <label><input type="checkbox" checked={profile.payrollEnabled} onChange={(event) => {
+          setSaved(false); setProfile({ ...profile, payrollEnabled: event.target.checked });
+        }} /> 専従者・給与支払を有効にする</label>
+      </fieldset>
+      <button className="btn primary" disabled={busy}>副業・給与設定を保存</button>
+    </form>}
+  </section>;
 }

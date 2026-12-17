@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
-import { bootstrap, type DB } from '@free-worker/core';
+import { assertNodeCompatibleSchema, bootstrap, type DB } from '@free-worker/core';
 import { type ServerConfig } from './config.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -36,6 +36,7 @@ declare module 'fastify' {
  * ネットワークへ出るプラグインは一切登録しない。
  */
 export function buildApp(config: ServerConfig, db?: DB): FastifyInstance {
+  if (db) assertNodeCompatibleSchema(db);
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' }, bodyLimit: 16 * 1024 * 1024 });
   const database = db ?? bootstrap({ filename: config.dbFile });
 

@@ -1,0 +1,11 @@
+{
+  "passphrase": "synthetic-parity-v1",
+  "sha256": "1398e05038de0e13fb2e25067075a0e86db3b64e140572ae5ea7511e6c632c39",
+  "migrations": 16,
+  "marker": "synthetic-rust",
+  "rowCounts": {
+    "products": 0,
+    "orders": 0,
+    "recurring_billings": 0
+  }
+}

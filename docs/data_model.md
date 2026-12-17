@@ -3,7 +3,7 @@
 データ設計の要約ドキュメント。厳密なDDLは `packages/core/migrations/*.sql`(適用順)が正、`docs/reference/data_model.sql` は出典パック策定時点(2026-06-09)の初期スキーマ参照用スナップショット。本ファイルはmigrationの追加に追随して更新する。
 
 ## 方針
-- SQLite。金額はすべて整数(円・税込)で保持し、丸め/税計算は `packages/core/src/util/money.ts` に集約する(独自の丸めをUI/サーバで行わない)。
+- SQLite。金額はすべて整数(円・税込)で保持し、丸めや税計算は Rust のドメイン処理と金額ユーティリティ、旧 Node 版の `packages/core/src/util/money.ts` に集約する。
 - 日付は ISO 8601 (`YYYY-MM-DD`)文字列。
 - 主要な作成・更新・削除・状態遷移(例: 見積の変換、定期請求の生成)は `audit_logs` に記録する。
 - 法令チェックリスト等の出典参照は `sources` テーブル(S1〜S15、`docs/compliance_sources.md`)。
@@ -18,6 +18,16 @@
 | `0004_quotes.sql` | `quotes` / `quote_items`(見積書) |
 | `0005_recurring_billings.sql` | `recurring_billings`(定期請求) |
 | `0006_payment_records.sql` | `payment_records`(入金記録・部分入金対応) |
+| `0007_rule_packs.sql` | 税務ルールパック・個別上書き・年度スナップショット |
+| `0008_tax_calendar_deductions_reserves.sql` | 年間カレンダーの生成キー、控除・納税積立のスナップショットと入出金 |
+| `0009_ebookkeeping_attachments.sql` | 証憑の取引日・金額・取引先・ファイル属性・削除履歴 |
+| `0010_expense_tax_and_payment_fees.sql` | インボイス・家事按分、入金手数料と源泉徴収、税区分・機能フラグ |
+| `0011_fixed_assets_and_documents.sql` | 固定資産、発行済み帳票と連番 |
+| `0012_cashflow_and_subcontractors.sql` | 資金繰り口座・予定、外注先・発注・受領支払調書 |
+| `0013_accounting_mappings.sql` | 年度と出力形式別の会計科目マッピング |
+| `0014_sidejob_and_payroll.sql` | 源泉徴収票・従業員・給与と控除の同一人参照 |
+| `0015_subcontract_terms.sql` | 外注の取引条件、報酬債務確定日・支払調書対象額・源泉区分の履歴 |
+| `0016_received_report_resolution.sql` | 受領支払調書の確認結果、比較根拠・確認日時 |
 
 ## 0001_init.sql — 初期スキーマ(概要)
 
@@ -129,3 +139,17 @@
 | `created_at` | TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP | |
 
 入金記録の作成・削除のたびに `orders.payment_status` を再計算する(`payment_records` の合計が `orders.subtotal_tax_included` 以上になれば `paid` へ、`paid` だったものが削除等でそれ未満に戻れば `pending` へ戻す(`paid` 以外の状態はそのまま維持))。キャンセル・返金済み(`payment_status='cancelled'` または `refund_status='refunded'`)の注文には入金を記録できない。
+
+
+## Phase 3–4 の関連と保存形式
+
+- 年度の税務ルールは `tax_rule_packs` と `tax_rule_overrides` から解決する。締めた年度の `fiscal_year_snapshots` は計算時のルールとハッシュを保持する。
+- `payment_records.amount` は手数料・源泉控除後の実際の入金額。`fee_amount` と `withholding_applied` を加えた金額で注文を消し込み、`fee_expense_id` で自動経費と関連付ける。按分後経費は `expenses.deductible_amount_tax_included` に円単位で保存する。
+- `attachments.file_path` は管理フォルダーからの相対パス。SHA-256 と取引検索項目を DB に保持する。論理削除時も復元・監査用の記録を保持する。
+- `subcontractor_orders.obligation_confirmed_on` と `paid_on` は別の事実として保存する。受領支払調書の手動確認には照合時点の根拠を残す。
+- `payroll_payments.expense_id` は同額の専従者給与の二重経費化を防ぐ関連。`deduction_records.payroll_worker_id` は同一人物の配偶者・扶養控除の検査に使う。
+- FWBKP002 は SQLite とハッシュ検証済みの管理証憑をまとめた暗号化アーカイブ。旧 FWBKP001 の DB も復元できる。 SQLite のスナップショットを取得した後、作成履歴と監査記録を元の DB に保存する。復元先にはアーカイブ時点の監査履歴と復元操作の記録が残る。
+
+## 検証済み範囲と既知の未検証事項
+
+- Fresh SQLite の 16 件のマイグレーション、合成取引の集計、別 DB と管理フォルダーへの復元を総合テストで確認する。実データを持つ端末の移行は未検証。

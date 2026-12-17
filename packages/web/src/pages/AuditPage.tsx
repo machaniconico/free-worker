@@ -64,7 +64,13 @@ export function AuditPage() {
             style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)' }}
           />
         </div>
-        <a href="/api/audit/export" className="btn" download>CSVエクスポート</a>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void api.downloadCsv('/api/audit/export', 'audit_logs.csv').catch((e: unknown) => setError(String(e)))}
+        >
+          CSVエクスポート
+        </button>
       </div>
 
       {error && <p className="error">{error}</p>}

@@ -22,6 +22,9 @@
     "pretest": "npm run build -w @free-worker/core",
     "test": "vitest run",
     "test:watch": "vitest",
+    "rust:test": "cargo test --workspace",
+    "desktop:check": "npm run build -w @free-worker/web && cargo check -p free-worker-desktop",
+    "desktop:build": "npm run build -w @free-worker/web && cargo build --release -p free-worker-desktop",
     "lint": "eslint . --ext .ts,.tsx"
   },
   "devDependencies": {

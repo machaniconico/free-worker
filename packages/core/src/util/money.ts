@@ -9,6 +9,21 @@ export const TAX_RATE_REDUCED = 0.08;
 
 export type RoundMode = 'floor' | 'round' | 'ceil';
 
+function exactRate(rate: number): [bigint, bigint] | undefined {
+  if (rate === TAX_RATE_STANDARD) return [1n, 10n];
+  if (rate === TAX_RATE_REDUCED) return [2n, 25n];
+  if (rate === 1 / 11) return [1n, 11n];
+  return undefined;
+}
+
+function roundRatio(n: bigint, d: bigint, mode: RoundMode): number {
+  // Euclidean remainder keeps ties toward +∞ even for negative amounts.
+  const remainder = ((n % d) + d) % d;
+  const floor = (n - remainder) / d;
+  const up = mode === 'ceil' ? remainder > 0n : mode === 'round' && remainder * 2n >= d;
+  return Number(up ? floor + 1n : floor);
+}
+
 function applyRound(value: number, mode: RoundMode): number {
   switch (mode) {
     case 'floor':
@@ -28,6 +43,8 @@ export function taxFromInclusive(
   mode: RoundMode = 'floor',
 ): number {
   assertIntYen(inclusive);
+  const ratio = exactRate(rate);
+  if (ratio) return roundRatio(BigInt(inclusive) * ratio[0], ratio[0] + ratio[1], mode);
   const tax = inclusive - inclusive / (1 + rate);
   return applyRound(tax, mode);
 }
@@ -48,6 +65,8 @@ export function inclusiveFromExclusive(
   mode: RoundMode = 'floor',
 ): number {
   assertIntYen(exclusive);
+  const ratio = exactRate(rate);
+  if (ratio) return exclusive + roundRatio(BigInt(exclusive) * ratio[0], ratio[1], mode);
   return exclusive + applyRound(exclusive * rate, mode);
 }
 
@@ -73,9 +92,16 @@ export function formatYen(amount: number): string {
 export function computeWithholdingTax(base: number): number {
   assertNonNegativeIntYen(base);
   if (base <= 1_000_000) {
-    return Math.floor(base * 0.1021);
+    return applyBpsFloor(base, 1021);
   }
-  return Math.floor((base - 1_000_000) * 0.2042) + 102_100;
+  return applyBpsFloor(base - 1_000_000, 2042) + 102_100;
+}
+
+/** Apply an integer business-use rate, rounding down the absolute amount. */
+export function applyBpsFloor(amount: number, bps: number): number {
+  assertIntYen(amount);
+  if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) throw new RangeError('bps must be between 0 and 10000');
+  return Number(BigInt(amount) * BigInt(bps) / 10_000n);
 }
 
 function assertIntYen(n: number): void {

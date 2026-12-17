@@ -1,3 +1,4 @@
+import { missingTarget, useAgendaRow } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -67,6 +68,7 @@ export function DocumentsPage() {
   };
 
   useEffect(load, []);
+  const { row, missing } = useAgendaRow('documentId', docs, loading);
 
   const save = async () => {
     setError(null);
@@ -141,6 +143,11 @@ export function DocumentsPage() {
   return (
     <div>
       <h1>文書・規約管理</h1>
+      {missing && <p role="status">{missingTarget}</p>}
+      {row && <section className="card" tabIndex={-1} id={'documentId-' + row.id}>
+        <h2>{docTypeLabel(row.docType)}　{row.versionLabel}</h2>
+        <div className="document-body">{row.body}</div>
+      </section>}
       <p className="lead">利用規約・プライバシーポリシー等の版管理と公開を行います。</p>
 
       {error && <p className="error">{error}</p>}

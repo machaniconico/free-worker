@@ -1,0 +1,47 @@
+name: Desktop Release (Windows & macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target aarch64-apple-darwin'
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run Rust core tests
+        run: cargo test -p free-worker-core
+
+      - name: Build frontend SPA
+        run: npm run build -w @free-worker/web
+
+      - name: Build Tauri v2 desktop bundle
+        uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: .
+          args: ${{ matrix.args }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

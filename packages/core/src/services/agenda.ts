@@ -80,6 +80,7 @@ function obligationAlerts(db: DB, today: IsoDate, soonDays: number): AgendaAlert
     .all() as ObligationRow[];
 
   return rows.flatMap((row) => {
+    if (["done", "skipped", "cancelled", "完了", "対応済み", "取消"].includes(row.status)) return [];
     const status = dueStatus(row.due_date, today, soonDays);
     if (status !== 'overdue' && status !== 'due_soon') return [];
     return [
@@ -135,7 +136,7 @@ function documentReviewAlerts(db: DB, today: IsoDate, soonDays: number): AgendaA
     .prepare(
       `SELECT id, doc_type, title, version_label, state, next_review_date
        FROM document_versions
-       WHERE next_review_date IS NOT NULL
+       WHERE next_review_date IS NOT NULL AND state <> 'archived'
        ORDER BY next_review_date ASC, id ASC`,
     )
     .all() as DocumentReviewRow[];

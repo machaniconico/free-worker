@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
   listExpenses,
+  LinkedFeeExpenseError,
   getExpense,
   createExpense,
   updateExpense,
@@ -91,6 +92,10 @@ export async function expenseRoutes(app: FastifyInstance): Promise<void> {
       }
       return updated;
     } catch (error) {
+      if (error instanceof LinkedFeeExpenseError) {
+        reply.code(409);
+        return { error: 'linked_fee_expense', message: error.message };
+      }
       reply.code(400);
       return { error: 'invalid_payload', message: error instanceof Error ? error.message : 'invalid payload' };
     }
@@ -102,13 +107,18 @@ export async function expenseRoutes(app: FastifyInstance): Promise<void> {
       reply.code(400);
       return { error: 'invalid_id' };
     }
-    const deleted = deleteExpense(app.db, id);
-    if (!deleted) {
-      reply.code(404);
-      return { error: 'not_found' };
+    try {
+      if (!deleteExpense(app.db, id)) {
+        reply.code(404);
+        return { error: 'not_found' };
+      }
+      reply.code(204);
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof LinkedFeeExpenseError)) throw error;
+      reply.code(409);
+      return { error: 'linked_fee_expense', message: error.message };
     }
-    reply.code(204);
-    return undefined;
   });
 }
 

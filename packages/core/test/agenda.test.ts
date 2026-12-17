@@ -89,3 +89,21 @@ describe('todayAgenda', () => {
     db.close();
   });
 });
+
+it('excludes closed obligations and archived versions before evaluating inclusive deadlines', () => {
+  const db = bootstrap({ filename: ':memory:' });
+  const insert = db.prepare('INSERT INTO obligations(category,title,status,due_date) VALUES(?,?,?,?)');
+  for (const status of ['done', 'skipped', 'cancelled', '完了', '対応済み', '取消']) {
+    insert.run('test', 'closed', status, '2026-06-09');
+  }
+  for (const day of ['09', '10', '24', '25']) insert.run('test', day, 'open', '2026-06-' + day);
+  for (const state of ['archived', 'published']) {
+    db.prepare('INSERT INTO document_versions(doc_type,title,body,version_label,state,next_review_date) VALUES(?,?,?,?,?,?)')
+      .run('other', state, 'test', '1', state, '2026-06-09');
+  }
+  const alerts = (soonDays: number) => todayAgenda(db, '2026-06-10', { soonDays }).alerts;
+  expect(alerts(14).filter(a => a.kind === 'obligation').map(a => a.title)).toEqual(['09', '10', '24']);
+  expect(alerts(0).filter(a => a.severity === 'due_soon').map(a => a.title)).toEqual(['10']);
+  expect(alerts(14).filter(a => a.kind === 'document_review').map(a => a.ref.state)).toEqual(['published']);
+  db.close();
+});

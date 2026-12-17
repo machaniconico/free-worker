@@ -2,6 +2,7 @@
 // 実行時にネットワークへ出ない。全機能はAIなし・オフラインで動作する。
 
 export * from './db/connection.js';
+export * from './db/schema-guard.js';
 export * from './db/migrate.js';
 export * from './db/bootstrap.js';
 export * from './audit.js';

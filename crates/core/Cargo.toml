@@ -1,0 +1,21 @@
+[package]
+name = "free-worker-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+aes-gcm.workspace = true
+scrypt.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+rand.workspace = true
+url.workspace = true
+tempfile.workspace = true
+tar.workspace = true
+flate2.workspace = true

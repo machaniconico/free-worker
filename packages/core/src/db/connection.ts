@@ -1,3 +1,4 @@
+import { assertNodeCompatibleSchema } from './schema-guard.js';
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -19,8 +20,14 @@ export function openDb(opts: OpenDbOptions): DB {
     mkdirSync(dirname(opts.filename), { recursive: true });
   }
   const db = new Database(opts.filename, { readonly: opts.readonly ?? false });
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  return db;
+  try {
+    assertNodeCompatibleSchema(db);
+    if (!opts.readonly) db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    db.pragma('busy_timeout = 5000');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }

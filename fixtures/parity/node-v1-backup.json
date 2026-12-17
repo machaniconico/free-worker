@@ -1,0 +1,51 @@
+{
+  "passphrase": "synthetic-parity-v1",
+  "sha256": "cfcda012c78179831defc9e8536b6be1a888c462e0877a007fd97987411927cf",
+  "migrations": 16,
+  "marker": "synthetic-node",
+  "rowCounts": {
+    "products": 1,
+    "orders": 0,
+    "recurring_billings": 0
+  },
+  "routeGoldens": [
+    {
+      "path": "/api/products",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "sku": "SYN-01",
+          "title": "合成サンプル",
+          "productType": "download",
+          "priceTaxIncluded": 1280,
+          "currency": "JPY",
+          "licenseSummary": null,
+          "operatingEnvironment": null,
+          "refundPolicy": null,
+          "status": "draft",
+          "createdAt": "2026-12-17 16:44:08"
+        }
+      ],
+      "ignore": []
+    },
+    {
+      "path": "/api/sales",
+      "status": 200,
+      "body": [],
+      "ignore": []
+    },
+    {
+      "path": "/api/quotes",
+      "status": 200,
+      "body": [],
+      "ignore": []
+    },
+    {
+      "path": "/api/recurring-billings",
+      "status": 200,
+      "body": [],
+      "ignore": []
+    }
+  ]
+}

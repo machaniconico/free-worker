@@ -1,3 +1,4 @@
+import { assertFrozenMigrationDir, assertNodeCompatibleSchema } from './schema-guard.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -19,6 +20,8 @@ export interface MigrationResult {
  * 各ファイルは1トランザクションで実行。
  */
 export function migrate(db: DB, dir: string = migrationsDir()): MigrationResult {
+  assertFrozenMigrationDir(dir);
+  assertNodeCompatibleSchema(db);
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router-dom';
+import { missingTarget, useAgendaFocus, validId } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -16,7 +18,23 @@ interface PreReleaseCheck {
 
 const EMPTY: Omit<ContentProject, 'id'> = { title: '', status: 'draft' };
 
+interface Task { id: number; projectId: number | null; title: string; status: string; dueDate?: string; priority: string }
+
 export function ContentPage() {
+  const [params] = useSearchParams();
+  const taskId = validId(params.get('taskId'));
+  const [detail, setDetail] = useState<Task | null>();
+  const task = detail && String(detail.id) === taskId ? detail : null;
+  useEffect(() => {
+    let active = true;
+    setDetail(undefined);
+    if (taskId) void api.get<Task>('/api/content/tasks/' + taskId).then(
+      result => { if (active) setDetail(result); },
+      () => { if (active) setDetail(null); },
+    );
+    return () => { active = false; };
+  }, [taskId]);
+  useAgendaFocus(task ? 'task-' + taskId : null);
   const [projects, setProjects] = useState<ContentProject[]>([]);
   const [form, setForm] = useState<Omit<ContentProject, 'id'>>(EMPTY);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +98,12 @@ export function ContentPage() {
   return (
     <div>
       <h1>コンテンツ管理</h1>
+      {(params.has('missing') || (params.has('taskId') && (!taskId || detail === null))) &&
+        <p role="status">{missingTarget}</p>}
+      {task && <section className="card" id={'task-' + task.id} tabIndex={-1}>
+        <h2>{task.title}</h2>
+        <p>期日 {task.dueDate ?? '未設定'}　状態 {task.status}　優先度 {task.priority}</p>
+      </section>}
       <p className="lead">コンテンツプロジェクトのワークフローと公開前チェックを管理します。</p>
 
       {error && <p className="error">{error}</p>}

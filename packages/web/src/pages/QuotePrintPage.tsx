@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
+import { formatYenPrint } from '../lib/format.js';
 
 type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined' | 'expired' | 'converted';
 
@@ -35,10 +36,6 @@ interface Profile {
 
 interface Customer {
   displayName?: string | null;
-}
-
-function fmtYen(n: number) {
-  return '¥' + n.toLocaleString('ja-JP');
 }
 
 function itemSubtotal(item: QuoteItem): number {
@@ -114,7 +111,7 @@ export function QuotePrintPage() {
         <a href="/quotes" className="btn" style={{ marginLeft: 8 }}>← 見積一覧に戻る</a>
       </div>
 
-      <div className="invoice-body">
+      <div className="invoice-body paper-sheet">
         <h1 className="invoice-title">見積書</h1>
 
         <div className="invoice-meta">
@@ -152,8 +149,8 @@ export function QuotePrintPage() {
               <tr key={item.id ?? i}>
                 <td>{item.description ?? (item.productId != null ? `商品ID: ${item.productId}` : '—')}</td>
                 <td style={{ textAlign: 'center' }}>{item.quantity}</td>
-                <td style={{ textAlign: 'right' }}>{fmtYen(item.unitPriceTaxIncluded)}</td>
-                <td style={{ textAlign: 'right' }}>{fmtYen(itemSubtotal(item))}</td>
+                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.unitPriceTaxIncluded)}</td>
+                <td style={{ textAlign: 'right' }}>{formatYenPrint(itemSubtotal(item))}</td>
               </tr>
             ))}
           </tbody>
@@ -163,7 +160,7 @@ export function QuotePrintPage() {
           <div className="invoice-breakdown-title">税額</div>
           <div className="invoice-breakdown-row">
             <span>消費税</span>
-            <span>{quote.taxAmount != null ? fmtYen(quote.taxAmount) : '—'}</span>
+            <span>{quote.taxAmount != null ? formatYenPrint(quote.taxAmount) : '—'}</span>
           </div>
         </div>
 
@@ -176,7 +173,7 @@ export function QuotePrintPage() {
 
         <div className="invoice-total">
           <span>合計(税込)</span>
-          <strong>{fmtYen(quote.subtotalTaxIncluded)}</strong>
+          <strong>{formatYenPrint(quote.subtotalTaxIncluded)}</strong>
         </div>
       </div>
     </div>
