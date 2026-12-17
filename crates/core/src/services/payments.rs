@@ -95,6 +95,17 @@ pub fn record_payment_with_fees(
     request: RecordPaymentWithFeesInput,
     actor: &str,
 ) -> CoreResult<PaymentRecord> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let created = record_payment_with_fees_in_tx(&tx, request, actor)?;
+    tx.commit()?;
+    Ok(created)
+}
+
+pub(crate) fn record_payment_with_fees_in_tx(
+    tx: &Connection,
+    request: RecordPaymentWithFeesInput,
+    actor: &str,
+) -> CoreResult<PaymentRecord> {
     let input = request.payment;
     let fee = require_non_negative_int(request.fee_amount, "feeAmount")?;
     let withholding = require_non_negative_int(request.withholding_applied, "withholdingApplied")?;
@@ -107,8 +118,7 @@ pub fn record_payment_with_fees(
     let method = nullable_text(input.method.as_deref());
     let note = nullable_text(input.note.as_deref());
 
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let order = get_payment_order(&tx, order_id)?
+    let order = get_payment_order(tx, order_id)?
         .ok_or_else(|| CoreError::not_found(format!("order not found: {order_id}")))?;
     if order.payment_status == "cancelled" {
         return Err(CoreError::conflict(
@@ -123,7 +133,7 @@ pub fn record_payment_with_fees(
         ));
     }
 
-    let at_payment = receivables::for_order(&tx, order_id, paid_day)?
+    let at_payment = receivables::for_order(tx, order_id, paid_day)?
         .ok_or_else(|| CoreError::not_found("order"))?;
     if at_payment.payment_status == "cancelled" || at_payment.refund_status == "refunded" {
         return Err(CoreError::conflict(
@@ -131,11 +141,11 @@ pub fn record_payment_with_fees(
             "入金日に取消・返金済みです",
         ));
     }
-    receivables::baseline(&tx, &receivables::current(&tx, order_id)?, actor)?;
+    receivables::baseline(tx, &receivables::current(tx, order_id)?, actor)?;
     let fee_expense_id = if fee > 0 {
         Some(
             create_expense_in_tx(
-                &tx,
+                tx,
                 CreateExpenseInput {
                     spent_at: year_month(&paid_on)?,
                     vendor: None,
@@ -164,11 +174,11 @@ pub fn record_payment_with_fees(
         params![order_id, paid_on, amount, method, note, fee, withholding, fee_expense_id],
     )?;
     let id = tx.last_insert_rowid();
-    let created = get_payment(&tx, id)?
+    let created = get_payment(tx, id)?
         .ok_or_else(|| CoreError::Internal(format!("payment not found: {id}")))?;
-    refresh_order_payment_status(&tx, &order, actor)?;
+    refresh_order_payment_status(tx, &order, actor)?;
     write_audit::<(), _>(
-        &tx,
+        tx,
         actor,
         "create",
         PAYMENT_ENTITY,
@@ -176,7 +186,6 @@ pub fn record_payment_with_fees(
         None,
         Some(&created),
     )?;
-    tx.commit()?;
     Ok(created)
 }
 

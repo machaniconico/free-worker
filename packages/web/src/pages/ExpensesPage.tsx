@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { Drawer } from '../components/Drawer.js';
-import { EmptyState } from '../components/EmptyState.js';
+import { DataTable } from '../components/DataTable.js';
+import { type LedgerRow, useLedgerDetail, yen } from '../lib/ledgerList.js';
 import { useToast } from '../components/ToastProvider.js';
 import {
   bpsToPercentStr,
@@ -21,6 +22,15 @@ const INVOICE_LABELS = {
   tax_exempt_or_out_of_scope: '非課税・対象外',
 } as const;
 type InvoiceStatus = keyof typeof INVOICE_LABELS;
+
+interface ExpenseRow extends LedgerRow {
+  spentAt: string;
+  vendor: string | null;
+  category: string;
+  invoiceStatus: InvoiceStatus;
+  businessUseRatioBps: number;
+  hasAttachment: boolean;
+}
 
 interface Expense {
   id?: number;
@@ -67,7 +77,7 @@ interface ApportionmentSummary {
 
 type ScopeFilter = 'month' | 'all';
 type AttachmentFilter = 'all' | 'missing';
-type SortKey = 'spentAt' | 'amount';
+
 
 interface ExpenseFormState {
   spentAt: string;
@@ -106,10 +116,7 @@ export function ExpensesPage() {
   const attFilter: AttachmentFilter = searchParams.get('att') === 'missing' ? 'missing' : 'all';
   const keyword = searchParams.get('q') || '';
 
-  const [sortKey, setSortKey] = useState<SortKey>('spentAt');
-  const [sortAsc, setSortAsc] = useState(false);
-
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [revision, setRevision] = useState(0);
   const [attachments, setAttachments] = useState<AttachmentOption[]>([]);
   const [summary, setSummary] = useState<ExpensesSummary | null>(null);
   const [rules, setRules] = useState<ApportionmentRule[]>([]);
@@ -132,16 +139,16 @@ export function ExpensesPage() {
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams);
+    next.delete('expenseId');
     if (!value) next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
   };
 
-  const load = () => {
+  const loadSummary = () => {
     setLoading(true);
     setError(null);
     Promise.all([
-      api.get<Expense[]>('/api/expenses'),
       api.get<ExpensesSummary[]>('/api/expenses/summary?month=' + month),
       desktop ? api.get<ApportionmentRule[]>(RULES_PATH) : Promise.resolve([]),
       desktop && month
@@ -149,8 +156,7 @@ export function ExpensesPage() {
         : Promise.resolve(null),
       desktop ? api.get<AttachmentOption[]>('/api/attachments').catch(() => [] as AttachmentOption[]) : Promise.resolve([]),
     ])
-      .then(([rows, months, nextRules, nextAnnual, nextAtts]) => {
-        setExpenses(rows);
+      .then(([months, nextRules, nextAnnual, nextAtts]) => {
         setSummary(months.find((row) => row.month === month) ?? null);
         setRules(nextRules);
         setAnnual(nextAnnual);
@@ -160,7 +166,11 @@ export function ExpensesPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [month]);
+  useEffect(loadSummary, [month]);
+  const load = () => {
+    setRevision(v => v + 1);
+    loadSummary();
+  };
 
   // Support ?new=1 or prefill from AttachmentsPage
   useEffect(() => {
@@ -181,37 +191,13 @@ export function ExpensesPage() {
     }
   }, [searchParams]);
 
+  const [categories, setCategories] = useState<string[]>([]);
   const categorySuggestions = useMemo(() => {
     const set = new Set<string>();
     for (const r of rules) if (r.category) set.add(r.category);
-    for (const e of expenses) if (e.category) set.add(e.category);
+    for (const name of categories) set.add(name);
     return [...set].sort();
-  }, [expenses, rules]);
-
-  const filteredExpenses = useMemo(() => {
-    const q = keyword.trim().toLowerCase();
-    const list = expenses.filter((row) => {
-      if (scope === 'month' && !row.spentAt.startsWith(month)) return false;
-      if (attFilter === 'missing' && row.attachmentId != null) return false;
-      if (q) {
-        const hay = `${row.vendor ?? ''} ${row.category} ${row.spentAt}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    list.sort((a, b) => {
-      const cmp = sortKey === 'amount'
-        ? a.amountTaxIncluded - b.amountTaxIncluded
-        : a.spentAt.localeCompare(b.spentAt);
-      return sortAsc ? cmp : -cmp;
-    });
-    return list;
-  }, [expenses, scope, month, attFilter, keyword, sortKey, sortAsc]);
-
-  const filteredTotal = useMemo(
-    () => filteredExpenses.reduce((acc, row) => acc + row.amountTaxIncluded, 0),
-    [filteredExpenses],
-  );
+  }, [categories, rules]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -236,6 +222,8 @@ export function ExpensesPage() {
     setFormError(null);
     setDrawerOpen(true);
   };
+
+  const detail = useLedgerDetail<Expense>('expenses', openEdit, setError);
 
   const openDuplicate = (row: Expense) => {
     setEditingId(null);
@@ -377,14 +365,6 @@ export function ExpensesPage() {
     }
   };
 
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortAsc((v) => !v);
-    else {
-      setSortKey(key);
-      setSortAsc(false);
-    }
-  };
-
   return (
     <div>
       <div className="page-header">
@@ -404,7 +384,7 @@ export function ExpensesPage() {
                 .catch((problem: unknown) => toast.error(toJapaneseError(problem)))
             }
           >
-            CSV出力（全期間 {expenses.length}件）
+            CSV出力（全期間）
           </button>
         </div>
       </div>
@@ -433,6 +413,8 @@ export function ExpensesPage() {
             </button>
           </div>
         )}
+        <input list="expense-categories" aria-label="カテゴリ絞り込み" placeholder="カテゴリ（完全一致）"
+          value={searchParams.get('category') ?? ''} onChange={e => updateParam('category', e.target.value)} />
         <input
           type="search"
           className="input"
@@ -471,86 +453,26 @@ export function ExpensesPage() {
 
       <section className="card">
         <div className="card-header">
-          <h2>経費一覧（{scope === 'month' ? `${month}分` : '全期間'}・{filteredExpenses.length}件）</h2>
+          <h2>経費一覧（{scope === 'month' ? `${month}分` : '全期間'}）</h2>
         </div>
-
-        {!loading && filteredExpenses.length === 0 ? (
-          <EmptyState
-            message={expenses.length === 0 ? 'まだ経費が登録されていません。' : '条件に一致する経費がありません。'}
-            actionLabel={expenses.length === 0 ? '+ 最初の経費を登録' : undefined}
-            onAction={expenses.length === 0 ? openCreate : undefined}
-          />
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button" className="sort-btn" onClick={() => toggleSort('spentAt')}>
-                      支出日 {sortKey === 'spentAt' ? (sortAsc ? '▲' : '▼') : ''}
-                    </button>
-                  </th>
-                  <th>取引先</th>
-                  <th>カテゴリ</th>
-                  <th className="num">
-                    <button type="button" className="sort-btn" onClick={() => toggleSort('amount')}>
-                      税込金額 {sortKey === 'amount' ? (sortAsc ? '▲' : '▼') : ''}
-                    </button>
-                  </th>
-                  {desktop && (
-                    <>
-                      <th>インボイス</th>
-                      <th className="num">事業利用率</th>
-                      <th>証憑</th>
-                    </>
-                  )}
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredExpenses.map((row, i) => (
-                  <tr key={row.id ?? i}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{row.spentAt}</td>
-                    <td>{row.vendor || '—'}</td>
-                    <td>{row.category}</td>
-                    <td className="num">{formatYen(row.amountTaxIncluded)}</td>
-                    {desktop && (
-                      <>
-                        <td>{INVOICE_LABELS[row.invoiceStatus ?? 'qualified']}</td>
-                        <td className="num">{bpsToPercentStr(row.businessUseRatioBps ?? 10_000)}%</td>
-                        <td>
-                          {row.attachmentId != null ? (
-                            <span className="badge badge-ok">紐付け済</span>
-                          ) : (
-                            <span className="badge badge-warn">証憑なし</span>
-                          )}
-                        </td>
-                      </>
-                    )}
-                    <td>
-                      <div className="actions" style={{ gap: 4 }}>
-                        {row.id !== undefined && (
-                          <button type="button" className="btn sm" onClick={() => openEdit(row)}>編集</button>
-                        )}
-                        <button type="button" className="btn sm" onClick={() => openDuplicate(row)}>複製</button>
-                        {row.id !== undefined && (
-                          <button type="button" className="btn sm danger" onClick={() => setDeleteExpenseTarget(row)}>削除</button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={3}>表示中の合計（{filteredExpenses.length}件）</td>
-                  <td className="num">{formatYen(filteredTotal)}</td>
-                  <td colSpan={desktop ? 4 : 1}></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
+        <DataTable<ExpenseRow> kind="expenses" revision={revision} reload={load} onCategories={setCategories}
+          filters={new URLSearchParams({scope, month, q: keyword, att: attFilter, category: searchParams.get('category') ?? ''}).toString()}
+          columns={['支出日', '取引先', 'カテゴリ', '税込金額', '消費税', 'インボイス', '事業利用率', '証憑', '操作']}
+          cells={row => <>
+            <td>{row.spentAt}</td>
+            <td>{row.vendor || '—'}</td>
+            <td>{row.category}</td>
+            <td className="num">{yen(row.amountTaxIncluded)}</td>
+            <td className="num">{yen(row.taxAmount)}</td>
+            <td>{INVOICE_LABELS[row.invoiceStatus]}</td>
+            <td className="num">{bpsToPercentStr(row.businessUseRatioBps)}%</td>
+            <td>{row.hasAttachment ? <span className="badge badge-ok">紐付け済</span> : <span className="badge badge-warn">証憑なし</span>}</td>
+            <td><div className="actions">
+              <button className="btn sm" onClick={() => detail(row.id, openEdit)}>編集</button>
+              <button className="btn sm" onClick={() => detail(row.id, openDuplicate)}>複製</button>
+              <button className="btn sm danger" onClick={() => detail(row.id, setDeleteExpenseTarget)}>削除</button>
+            </div></td>
+          </>} />
       </section>
 
       {desktop && (

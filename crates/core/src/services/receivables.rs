@@ -143,20 +143,35 @@ pub fn for_order(
     order_id: i64,
     as_of: NaiveDate,
 ) -> CoreResult<Option<Receivable>> {
-    Ok(load(conn, as_of, ReceivableScope::All, Some(order_id))?.pop())
+    Ok(load(conn, as_of, ReceivableScope::All, Some(order_id), None)?.pop())
 }
 pub fn list(
     conn: &Connection,
     as_of: NaiveDate,
     scope: ReceivableScope,
 ) -> CoreResult<Vec<Receivable>> {
-    load(conn, as_of, scope, None)
+    load(conn, as_of, scope, None, None)
 }
+pub(super) fn for_ids(
+    conn: &Connection,
+    as_of: NaiveDate,
+    ids: &[i64],
+) -> CoreResult<Vec<Receivable>> {
+    load(
+        conn,
+        as_of,
+        ReceivableScope::All,
+        None,
+        Some(serde_json::to_string(ids)?),
+    )
+}
+
 fn load(
     conn: &Connection,
     as_of: NaiveDate,
     scope: ReceivableScope,
     id: Option<i64>,
+    ids: Option<String>,
 ) -> CoreResult<Vec<Receivable>> {
     let _snapshot = conn
         .is_autocommit()
@@ -173,18 +188,19 @@ fn load(
     let mut ledgers = BTreeMap::new();
     let mut stmt = conn.prepare(
         "WITH selected AS (
-             SELECT * FROM orders WHERE ordered_at >= ?1 AND ordered_at < ?2 AND ?3 IS NULL
+             SELECT * FROM orders WHERE ordered_at >= ?1 AND ordered_at < ?2 AND ?3 IS NULL AND ?4 IS NULL
              UNION ALL SELECT * FROM orders WHERE id = ?3
+             UNION ALL SELECT * FROM orders WHERE id IN (SELECT value FROM json_each(?4))
          )
          SELECT o.id, o.order_no, o.ordered_at, o.customer_id, c.display_name,
                 o.subtotal_tax_included, o.tax_amount, o.payment_status, o.refund_status
          FROM selected o LEFT JOIN customers c ON c.id = o.customer_id",
     )?;
-    let mut rows = stmt.query(params![lo, hi, id])?;
+    let mut rows = stmt.query(params![lo, hi, id, ids])?;
     while let Some(row) = rows.next()? {
         let day = legacy_ledger_day(&row.get::<_, String>(2)?);
         let included = day.as_ref().is_some_and(|d| d <= &cutoff);
-        if id.is_none() && !included && day.is_some() {
+        if ids.is_none() && id.is_none() && !included && day.is_some() {
             continue;
         }
         let mut order = Receivable {

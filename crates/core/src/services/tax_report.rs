@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreResult;
+use crate::services::apportionment::yen_total;
 use crate::services::expenses::list_expenses;
 use crate::services::sales::{list_orders, Order};
 use crate::util::csv::{serialize_csv, CsvRow};
@@ -123,9 +124,12 @@ pub fn annual_report(conn: &Connection, year: Option<i32>) -> CoreResult<AnnualR
         }
         let m = months.entry(month).or_default();
         let order_tax = order.tax_amount.unwrap_or(0);
-        m.sales_tax_included += order.subtotal_tax_included;
-        m.tax_amount += order_tax;
-        m.withholding_tax += order.withholding_tax.unwrap_or(0);
+        m.sales_tax_included =
+            yen_total(i128::from(m.sales_tax_included) + i128::from(order.subtotal_tax_included))?;
+        m.tax_amount = yen_total(i128::from(m.tax_amount) + i128::from(order_tax))?;
+        m.withholding_tax = yen_total(
+            i128::from(m.withholding_tax) + i128::from(order.withholding_tax.unwrap_or(0)),
+        )?;
 
         let ch = m
             .channels
@@ -136,22 +140,23 @@ pub fn annual_report(conn: &Connection, year: Option<i32>) -> CoreResult<AnnualR
                 tax_amount: 0,
                 order_count: 0,
             });
-        ch.sales_tax_included += order.subtotal_tax_included;
-        ch.tax_amount += order_tax;
+        ch.sales_tax_included =
+            yen_total(i128::from(ch.sales_tax_included) + i128::from(order.subtotal_tax_included))?;
+        ch.tax_amount = yen_total(i128::from(ch.tax_amount) + i128::from(order_tax))?;
         ch.order_count += 1;
 
         for (tax_cat, sales_amt, tax_amt) in tax_category_entries(&order) {
-            let tc = m
-                .tax_categories
-                .entry(tax_cat.clone())
-                .or_insert_with(|| SalesTaxCategorySummary {
+            let tc = m.tax_categories.entry(tax_cat.clone()).or_insert_with(|| {
+                SalesTaxCategorySummary {
                     tax_category: tax_cat.clone(),
                     sales_tax_included: 0,
                     tax_amount: 0,
                     order_count: 0,
-                });
-            tc.sales_tax_included += sales_amt;
-            tc.tax_amount += tax_amt;
+                }
+            });
+            tc.sales_tax_included =
+                yen_total(i128::from(tc.sales_tax_included) + i128::from(sales_amt))?;
+            tc.tax_amount = yen_total(i128::from(tc.tax_amount) + i128::from(tax_amt))?;
             tc.order_count += 1;
 
             let ct = m
@@ -164,8 +169,9 @@ pub fn annual_report(conn: &Connection, year: Option<i32>) -> CoreResult<AnnualR
                     tax_amount: 0,
                     order_count: 0,
                 });
-            ct.sales_tax_included += sales_amt;
-            ct.tax_amount += tax_amt;
+            ct.sales_tax_included =
+                yen_total(i128::from(ct.sales_tax_included) + i128::from(sales_amt))?;
+            ct.tax_amount = yen_total(i128::from(ct.tax_amount) + i128::from(tax_amt))?;
             ct.order_count += 1;
         }
     }
@@ -176,7 +182,8 @@ pub fn annual_report(conn: &Connection, year: Option<i32>) -> CoreResult<AnnualR
             continue;
         }
         let m = months.entry(month).or_default();
-        m.expense_tax_included += exp.amount_tax_included;
+        m.expense_tax_included =
+            yen_total(i128::from(m.expense_tax_included) + i128::from(exp.amount_tax_included))?;
         let ec = m
             .expenses
             .entry(exp.category.clone())
@@ -186,20 +193,27 @@ pub fn annual_report(conn: &Connection, year: Option<i32>) -> CoreResult<AnnualR
                 tax_amount: 0,
                 expense_count: 0,
             });
-        ec.amount_tax_included += exp.amount_tax_included;
-        ec.tax_amount += exp.tax_amount.unwrap_or(0);
+        ec.amount_tax_included =
+            yen_total(i128::from(ec.amount_tax_included) + i128::from(exp.amount_tax_included))?;
+        ec.tax_amount =
+            yen_total(i128::from(ec.tax_amount) + i128::from(exp.tax_amount.unwrap_or(0)))?;
         ec.expense_count += 1;
     }
 
     let mut report_months = Vec::with_capacity(months.len());
     let mut totals = AnnualReportTotals::default();
     for (month, m) in months {
-        let gross = m.sales_tax_included - m.expense_tax_included;
-        totals.sales_tax_included += m.sales_tax_included;
-        totals.tax_amount += m.tax_amount;
-        totals.withholding_tax += m.withholding_tax;
-        totals.expense_tax_included += m.expense_tax_included;
-        totals.gross_profit += gross;
+        let gross =
+            yen_total(i128::from(m.sales_tax_included) - i128::from(m.expense_tax_included))?;
+        totals.sales_tax_included =
+            yen_total(i128::from(totals.sales_tax_included) + i128::from(m.sales_tax_included))?;
+        totals.tax_amount = yen_total(i128::from(totals.tax_amount) + i128::from(m.tax_amount))?;
+        totals.withholding_tax =
+            yen_total(i128::from(totals.withholding_tax) + i128::from(m.withholding_tax))?;
+        totals.expense_tax_included = yen_total(
+            i128::from(totals.expense_tax_included) + i128::from(m.expense_tax_included),
+        )?;
+        totals.gross_profit = yen_total(i128::from(totals.gross_profit) + i128::from(gross))?;
         report_months.push(AnnualReportMonth {
             month,
             sales_tax_included: m.sales_tax_included,
@@ -252,7 +266,10 @@ pub fn export_annual_report_csv(conn: &Connection, year: Option<i32>) -> CoreRes
             r.insert("channel".into(), String::new());
             r.insert("taxCategory".into(), String::new());
             r.insert("category".into(), e.category.clone());
-            r.insert("amountTaxIncluded".into(), e.amount_tax_included.to_string());
+            r.insert(
+                "amountTaxIncluded".into(),
+                e.amount_tax_included.to_string(),
+            );
             r.insert("taxAmount".into(), e.tax_amount.to_string());
             r.insert("count".into(), e.expense_count.to_string());
             rows.push(r);
@@ -291,7 +308,9 @@ fn empty_report(year: Option<i32>) -> AnnualReport {
 fn tax_category_entries(order: &Order) -> Vec<(String, i64, i64)> {
     if let Some(ref inv) = order.invoice {
         if let Some(ref summary) = inv.tax_rate_summary {
-            if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(summary) {
+            if let Ok(serde_json::Value::Object(map)) =
+                serde_json::from_str::<serde_json::Value>(summary)
+            {
                 let mut entries: Vec<(String, i64)> = map
                     .into_iter()
                     .filter_map(|(k, v)| {
@@ -336,4 +355,274 @@ fn tax_category_entries(order: &Order) -> Vec<(String, i64, i64)> {
     let tax_amt = order.tax_amount.unwrap_or(0);
     let cat = if tax_amt > 0 { "taxable" } else { "tax_exempt" };
     vec![(cat.to_string(), order.subtotal_tax_included, tax_amt)]
+}
+
+pub fn years(conn: &Connection) -> CoreResult<Vec<i32>> {
+    let mut stmt = conn.prepare(
+        "SELECT y FROM (
+        SELECT cast(substr(ordered_at,1,4) AS INTEGER) y FROM orders
+        UNION SELECT cast(substr(spent_at,1,4) AS INTEGER) FROM expenses
+        UNION SELECT cast(substr(acquisition_date,1,4) AS INTEGER) FROM fixed_assets
+        UNION SELECT fiscal_year FROM deduction_records
+        UNION SELECT fiscal_year FROM salary_withholding_slips
+        UNION SELECT fiscal_year FROM payroll_payments
+        UNION SELECT fiscal_year FROM tax_reserve_snapshots
+        UNION SELECT fiscal_year FROM tax_rule_packs
+    ) WHERE y BETWEEN 2000 AND 2100 ORDER BY y",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Year-end estimates, ledger amounts and source metadata must agree on one snapshot.
+pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::Value> {
+    use super::{apportionment, invoice_tax_sim, tax_reserve};
+    use serde_json::json;
+    crate::rules::schema::valid_year(year)?;
+    let tx = conn.transaction()?;
+    let report = annual_report(&tx, Some(year))?;
+    let split = apportionment::summarize(&tx, year)?;
+    let deductions = tax_reserve::list_deductions(&tx, year)?;
+    // Snapshots are cumulative. Only an explicitly entered value counts as a record.
+    let paid = tax_reserve::list_snapshots(&tx, year)?
+        .into_iter()
+        .find_map(|r| r.breakdown.pointer("/inputs/prepaymentPaid")?.as_i64());
+    let options = tax_reserve::ReserveOptions {
+        as_of: Some(format!("{year}-12-31")),
+        prepayment_paid: paid,
+        ..Default::default()
+    };
+    let estimate = match tax_reserve::estimate_in_tx(&tx, year, options) {
+        Ok(e) => Some(e),
+        Err(crate::error::CoreError::NotFound(_)) => None,
+        Err(err) => return Err(err),
+    };
+    let comparison = estimate
+        .as_ref()
+        .map(|_| invoice_tax_sim::compare_in_tx(&tx, year, Default::default()))
+        .transpose()?;
+    let fields = estimate.as_ref().map(|e| &e.exact_fields);
+    let dates = {
+        let mut stmt = tx.prepare(
+            "SELECT id,checked_on FROM sources WHERE id IN ('S17','S18','S21','S22','S26','S27')",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>()?
+    };
+    let mut rows = Vec::new();
+    let mut add = |section: &str, label: &str, amount: Option<i64>, source: &str, status: &str| {
+        let date = dates.get(source);
+        let status = if amount.is_none() || date.is_none() {
+            "要確認"
+        } else {
+            status
+        };
+        rows.push(
+            json!({"section":section,"label":label,"amount":amount.map(|v|v.to_string()),
+            "sourceId":source,"checkedOn":date,"status":status}),
+        );
+    };
+    let prep = "決算書・収支内訳書の下準備";
+    add(
+        prep,
+        "帳簿上の経費（税込）",
+        Some(report.expense_total),
+        "S26",
+        "転記候補",
+    );
+    add(
+        prep,
+        "家事分",
+        Some(split.owner_draw_total),
+        "S27",
+        "転記候補",
+    );
+    add(
+        prep,
+        "按分後の事業利用分（資産計上分を含む）",
+        Some(split.deductible_total),
+        "S27",
+        "転記候補",
+    );
+    add(
+        prep,
+        "通常経費（資産計上分・連携給与を除く）",
+        fields.map(|e| e.projected_expenses),
+        "S27",
+        "試算",
+    );
+    add(
+        prep,
+        "減価償却費",
+        fields.map(|e| e.depreciation_total),
+        "S18",
+        "試算",
+    );
+    add(
+        prep,
+        "専従者給与",
+        fields.map(|e| e.senjusha_salary),
+        "S26",
+        "試算",
+    );
+    add(
+        prep,
+        "青色申告特別控除",
+        fields.map(|e| e.blue_deduction_applied),
+        "S22",
+        "試算",
+    );
+    add(
+        "収入",
+        "帳簿上の売上（税込・返金調整前）",
+        Some(report.sales_total),
+        "S26",
+        "要確認",
+    );
+    add(
+        "収入",
+        "事業収入（取消・全額返金を除く）",
+        fields.map(|e| e.projected_revenue),
+        "S26",
+        "転記候補",
+    );
+    add(
+        "収入",
+        "給与収入",
+        fields.map(|e| e.salary_gross),
+        "S26",
+        "試算",
+    );
+    add(
+        "所得",
+        "事業所得",
+        fields.map(|e| e.business_income),
+        "S26",
+        "試算",
+    );
+    add(
+        "所得",
+        "給与所得",
+        fields.map(|e| e.salary_income),
+        "S26",
+        "試算",
+    );
+    add(
+        "所得",
+        "所得合計",
+        fields.map(|e| e.combined_income),
+        "S26",
+        "試算",
+    );
+    for d in deductions {
+        add(
+            "所得控除",
+            &format!("{}（登録控除額）", d.label),
+            d.deductible_amount,
+            "S22",
+            if d.certificate_received_flag {
+                "転記候補"
+            } else {
+                "要確認"
+            },
+        );
+    }
+    add(
+        "所得控除",
+        "基礎控除",
+        fields.map(|e| e.basic_deduction),
+        "S22",
+        "試算",
+    );
+    add(
+        "所得控除",
+        "所得控除合計",
+        fields.map(|e| e.total_deductions),
+        "S22",
+        "試算",
+    );
+    let tax = "税額・源泉・予定納税";
+    for (label, value) in [
+        ("課税所得", fields.map(|e| e.taxable_income)),
+        ("所得税額", fields.map(|e| e.income_tax_before_surtax)),
+        ("復興特別所得税", fields.map(|e| e.reconstruction_surtax)),
+        ("所得税等合計", fields.map(|e| e.income_tax_total)),
+        ("源泉徴収税額", fields.map(|e| e.withholding_credit)),
+        (
+            "予定納税控除前の申告納税額",
+            fields.map(|e| e.income_tax_assessment_before_prepayment),
+        ),
+    ] {
+        add(tax, label, value, "S22", "試算")
+    }
+    add(tax, "予定納税額（通知書で確認）", None, "S21", "要確認");
+    add(tax, "予定納税の納付記録（照合用）", paid, "S21", "要確認");
+    add(
+        tax,
+        "納付見込み（納付記録ベース）",
+        fields.map(|e| e.income_tax_payment_due),
+        "S21",
+        "試算",
+    );
+    add(
+        tax,
+        "還付見込み（納付記録ベース）",
+        fields.map(|e| e.income_tax_refund),
+        "S21",
+        "試算",
+    );
+    let reference = "参考・消費税方式比較";
+    let c = comparison.as_ref();
+    add(
+        reference,
+        "一般課税",
+        c.map(|v| v.general.amount.total_tax),
+        "S17",
+        "試算",
+    );
+    for (label, method) in [
+        ("簡易課税", c.map(|v| &v.simplified)),
+        ("2割特例", c.map(|v| &v.two_tenths)),
+        ("3割特例", c.map(|v| &v.three_tenths)),
+    ] {
+        let amount = method
+            .filter(|m| m.potentially_eligible)
+            .and_then(|m| m.amount.as_ref())
+            .map(|a| a.total_tax);
+        add(
+            reference,
+            label,
+            amount,
+            "S17",
+            if label == "簡易課税" {
+                "試算"
+            } else {
+                "要確認"
+            },
+        );
+    }
+    let mut warnings = Vec::new();
+    if let Some(e) = &estimate {
+        warnings.extend(
+            e.warnings
+                .iter()
+                .chain(&e.optional_module_warnings)
+                .cloned(),
+        );
+    } else {
+        warnings.push("対象年分のルールパックが未収録です。".to_owned())
+    }
+    if let Some(v) = c {
+        warnings.extend(v.warnings.iter().map(|s| s.to_string()))
+    }
+    if paid.is_none() {
+        warnings.push(
+            "予定納税の納付記録がないため、納付・還付見込みには予定納税を反映していません。".into(),
+        )
+    }
+    tx.commit()?;
+    Ok(
+        json!({"year":year,"rulePackId":estimate.as_ref().map(|e|&e.rule_pack_id),
+        "rulePackLocked":estimate.as_ref().map(|e|e.rule_pack_locked),"rows":rows,"warnings":warnings}),
+    )
 }

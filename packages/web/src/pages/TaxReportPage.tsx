@@ -1,7 +1,8 @@
+import { TaxFilingSheetPanel } from './TaxFilingSheetPanel.js';
 import { missingTarget } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, isTauriDesktop, type RulePackMeta } from '../api.js';
+import { api, isTauriDesktop } from '../api.js';
 import { formatYen, toJapaneseError } from '../lib/format.js';
 import { buildYearOptions, parseYearInput, shiftYear } from '../lib/yearOptions.js';
 import { errorMessage, SidejobPayrollPanel, FilingChecklist } from './SidejobPayrollPanel.js';
@@ -38,20 +39,28 @@ function currentYear() {
 }
 
 export function TaxReportPage() {
-  const [tab, setTab] = useState<'annual' | 'reserve' | 'invoice' | 'payroll'>('annual');
-  const [year, setYear] = useState(currentYear());
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedYear = parseYearInput(searchParams.get('year') ?? '');
+  const year = requestedYear ?? currentYear();
+  const requestedTab = searchParams.get('tab');
+  const tab = isTauriDesktop() && (requestedTab === 'reserve' || requestedTab === 'invoice' ||
+    requestedTab === 'payroll' || requestedTab === 'filing-sheet') ? requestedTab : 'annual';
+  function setTab(next: string) {
+    const params = new URLSearchParams(searchParams);
+    params.set('tab', next);
+    params.set('year', String(year));
+    setSearchParams(params);
+  }
+  function setYear(next: number) {
+    const params = new URLSearchParams(searchParams);
+    params.set('year', String(next));
+    setSearchParams(params);
+  }
   const [loaded, setLoaded] = useState<{ year: number; report: AnnualReport } | null>(null);
   const [failure, setFailure] = useState<{ year: number; message: string } | null>(null);
-  const [dataDates, setDataDates] = useState<Array<string | undefined>>([]);
   const [packYears, setPackYears] = useState<number[]>([]);
   // 「他の年を指定」欄の入力中の文字列。null の間は欄を閉じている。確定するまで year は変えない。
   const [yearDraft, setYearDraft] = useState<string | null>(null);
-  const [searchParams] = useSearchParams();
-  const requestedYear = parseYearInput(searchParams.get('year') ?? '');
-  useEffect(() => {
-    if (requestedYear) setYear(requestedYear);
-    if (searchParams.get('tab') === 'payroll' && isTauriDesktop()) setTab('payroll');
-  }, [searchParams, requestedYear]);
   const [optionalFlags, setOptionalFlags] = useState<OptionalTaxFlags | null>(null);
 
   useEffect(() => {
@@ -67,15 +76,10 @@ export function TaxReportPage() {
   useEffect(() => {
     let active = true;
     // 取得に失敗しても当年の10年前〜翌年は選べるので、失敗は空扱いにする。
-    void api.get<RulePackMeta[]>('/api/rule-packs')
-      .then((packs) => { if (active) setPackYears(packs.map((pack) => pack.fiscalYear)); })
-      .catch(() => {});
-    void Promise.all([
-      api.get<Array<{ orderedAt?: string }>>('/api/sales')
-        .then((rows) => rows.map((row) => row.orderedAt)).catch(() => []),
-      api.get<Array<{ spentAt?: string }>>('/api/expenses')
-        .then((rows) => rows.map((row) => row.spentAt)).catch(() => []),
-    ]).then(([sales, expenses]) => { if (active) setDataDates([...sales, ...expenses]); });
+    void api.get<number[]>('/api/tax-report/years').then(years => {
+      if (!active) return;
+      setPackYears(years);
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -103,6 +107,8 @@ export function TaxReportPage() {
         <div role="tablist" aria-label="確定申告" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" id="tax-tab-annual" role="tab" aria-controls="tax-panel-annual" aria-selected={tab === 'annual'}
             className={tab === 'annual' ? 'btn primary' : 'btn'} onClick={() => setTab('annual')}>年間集計</button>
+          <button type="button" id="tax-tab-filing-sheet" role="tab" aria-controls="tax-panel-filing-sheet" aria-selected={tab === 'filing-sheet'}
+            className={tab === 'filing-sheet' ? 'btn primary' : 'btn'} onClick={() => setTab('filing-sheet')}>申告準備</button>
           <button type="button" id="tax-tab-reserve" role="tab" aria-controls="tax-panel-reserve" aria-selected={tab === 'reserve'}
             className={tab === 'reserve' ? 'btn primary' : 'btn'} onClick={() => setTab('reserve')}>所得控除・納税積立</button>
           <button type="button" id="tax-tab-invoice" role="tab" aria-controls="tax-panel-invoice" aria-selected={tab === 'invoice'}
@@ -121,7 +127,7 @@ export function TaxReportPage() {
         <label className="field">
           <span>対象年</span>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
-            {buildYearOptions(dataDates, currentYear(), year, [...packYears, Number(searchParams.get('year'))]).map((value) => (
+            {buildYearOptions(packYears.map(y => y + '-01'), currentYear(), year).map((value) => (
               <option key={value} value={value}>{value}年</option>
             ))}
           </select>
@@ -161,6 +167,7 @@ export function TaxReportPage() {
         )}
       </div>
 
+      {tab === 'filing-sheet' && <TaxFilingSheetPanel key={year} year={year} />}
       {tab === 'reserve' && <TaxReservePanel key={year} year={year} payrollEnabled={optionalFlags?.payrollEnabled ?? false} sideJobEnabled={optionalFlags?.sideJobEnabled ?? false} />}
       {tab === 'payroll' && optionalFlags && <SidejobPayrollPanel key={year} year={year} flags={optionalFlags} />}
       {tab === 'invoice' && <InvoiceComparisonPanel key={year} year={year} />}

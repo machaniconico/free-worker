@@ -169,6 +169,18 @@ pub const SOURCES: &[SourceSeed] = &[
         url: "https://www.mhlw.go.jp/stf/newpage_21517.html",
         note: "国民健康保険料の概算・賦課限度額・社会保険料控除",
     },
+    SourceSeed {
+        id: "S26",
+        title: "国税庁 令和7年分の確定申告書・決算書・収支内訳書",
+        url: "https://www.nta.go.jp/taxes/shiraberu/shinkoku/syotoku/r07.htm",
+        note: "申告準備シートの表示順。対象年分の様式と照合すること",
+    },
+    SourceSeed {
+        id: "S27",
+        title: "国税庁 必要経費の知識（No.2210）",
+        url: "https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2210.htm",
+        note: "家事関連費と事業利用分の確認",
+    },
 ];
 
 const ACTION_CHECKLIST_CSV: &str =
@@ -183,7 +195,7 @@ pub struct SeedChecklistResult {
     pub total: usize,
 }
 
-/// 出典(S1..S25)を冪等に投入する。
+/// 出典(S1..S27)を冪等に投入する。
 pub fn seed_sources(conn: &mut Connection) -> CoreResult<()> {
     let tx = conn.transaction()?;
     {
@@ -196,7 +208,11 @@ pub fn seed_sources(conn: &mut Connection) -> CoreResult<()> {
         )?;
         for (index, source) in SOURCES.iter().enumerate() {
             let phase34 = index >= 15;
-            let checked_on = if phase34 { "2026-11-28" } else { CHECKED_ON };
+            let checked_on = match source.id {
+                "S26" | "S27" => "2026-12-18",
+                _ if phase34 => "2026-11-28",
+                _ => CHECKED_ON,
+            };
             let changed = stmt.execute(params![source.id, source.title, source.url, checked_on, source.note])?;
             if phase34 && changed > 0 {
                 let details = serde_json::json!({ "title": source.title, "url": source.url });

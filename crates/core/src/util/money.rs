@@ -121,3 +121,54 @@ pub fn compute_withholding_tax(base: i64) -> CoreResult<i64> {
         Ok((excess * 2042 / 10_000) as i64 + 102_100)
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YenParseError {
+    Missing,
+    Decimal,
+    Invalid,
+    OutOfRange,
+}
+
+pub fn parse_yen_cell(raw: &str, allow_backslash_yen: bool) -> Result<i64, YenParseError> {
+    use YenParseError::*;
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return Err(Missing);
+    }
+    if s.contains(['.', '．']) {
+        return Err(Decimal);
+    }
+    let negative = s.starts_with(['-', '－', '−']);
+    if negative {
+        s = s.strip_prefix(['-', '－', '−']).ok_or(Invalid)?;
+    }
+    if let Some(rest) = s.strip_prefix(['¥', '￥']) {
+        s = rest;
+    } else if allow_backslash_yen {
+        s = s.strip_prefix('\\').unwrap_or(s);
+    }
+    s = s.strip_suffix('円').unwrap_or(s);
+    let mut value = 0i128;
+    let mut groups = s.split([',', '，']).peekable();
+    let mut first = true;
+    while let Some(group) = groups.next() {
+        let len = group.chars().count();
+        if len == 0 || (!first && len != 3) || (first && groups.peek().is_some() && len > 3) {
+            return Err(Invalid);
+        }
+        first = false;
+        for ch in group.chars() {
+            let digit = match ch {
+                '0'..='9' => ch as u32 - '0' as u32,
+                '０'..='９' => ch as u32 - '０' as u32,
+                _ => return Err(Invalid),
+            };
+            value = value * 10 + i128::from(digit);
+            if value > i128::from(i64::MAX) + 1 {
+                return Err(OutOfRange);
+            }
+        }
+    }
+    i64::try_from(if negative { -value } else { value }).map_err(|_| OutOfRange)
+}

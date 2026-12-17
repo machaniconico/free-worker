@@ -199,6 +199,10 @@ export function SubcontractorsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState<{ endpoint: string; name: string } | null>(null);
+  const vendorTarget = useAgendaRow('vendorId', vendors, loading, tab === 'vendors');
+  useEffect(() => {
+    if (vendorTarget.id) setTab('vendors');
+  }, [vendorTarget.params]);
   const { row, params, missing } = useAgendaRow('orderId', orders, loading, tab === 'orders');
   useEffect(() => {
     if (!params.has('orderId') || loading) return;
@@ -226,7 +230,7 @@ export function SubcontractorsPage() {
   if (!isTauriDesktop()) return <section><h1>外注管理</h1><p>デスクトップアプリで利用できます。</p></section>;
   return <div>
     <h1>外注管理</h1>
-    {missing && <p role="status">{missingTarget}</p>}
+    {(missing || vendorTarget.missing) && <p role="status">{missingTarget}</p>}
     <nav className="actions" aria-label="外注管理">
       <button className={tab === 'orders' ? 'btn primary' : 'btn'} aria-pressed={tab === 'orders'} disabled={busy} onClick={() => setTab('orders')}>発注</button>{' '}
       <button className={tab === 'vendors' ? 'btn primary' : 'btn'} aria-pressed={tab === 'vendors'} disabled={busy} onClick={() => setTab('vendors')}>外注先</button>{' '}
@@ -273,7 +277,7 @@ export function SubcontractorsPage() {
         <h2>外注先一覧</h2>
         {vendors.length === 0 ? <p>外注先はまだありません。</p> : <table className="data-table">
           <thead><tr><th>外注先</th><th>区分</th><th>標準支払日数</th><th>状態</th><th>操作</th></tr></thead>
-          <tbody>{vendors.map((vendor) => <tr key={vendor.id}>
+          <tbody>{vendors.map((vendor) => <tr key={vendor.id} id={'vendorId-' + vendor.id} tabIndex={-1}>
             <td>{vendor.name}</td><td>{vendor.isIndividual ? '個人' : '法人'}</td><td>{vendor.paymentTermsDays}日</td><td>{vendor.isActive ? '有効' : '無効'}</td>
             <td><button className="btn" disabled={busy} onClick={() => setEditVendor(vendor)}>編集</button>{' '}
               <button className="btn" disabled={busy} onClick={() => setRemoving({ endpoint: VENDORS + '/' + vendor.id, name: vendor.name })}>削除</button></td>

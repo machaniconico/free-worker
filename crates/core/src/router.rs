@@ -193,6 +193,7 @@ pub fn dispatch(
     let body_val = body.unwrap_or(Value::Null);
 
     match (method.as_str(), &segments[1..]) {
+        (method, ["imports", rest @ ..]) => dispatch_imports(conn, ctx, method, rest, body_val, &query),
         // ---- Health & App Info ----
         ("GET", ["health"]) => {
             let migrations: i64 = conn
@@ -519,6 +520,13 @@ pub fn dispatch(
         }
 
         // ---- Sales (Orders) ----
+        ("GET", ["search"]) => wrap(crate::services::search::search(conn, &query)),
+        ("GET", [kind @ ("sales" | "expenses"), "list"]) =>
+            wrap(crate::services::ledger_list::list(conn, kind, &query)),
+        ("PATCH", ["expenses", "bulk-category"]) => match parse_body(body_val) {
+            Ok(input) => wrap(crate::services::expenses::bulk_category(conn, input, ACTOR)),
+            Err(resp) => resp,
+        },
         ("GET", ["sales"]) => wrap(list_orders(conn)),
         ("GET", ["sales", "summary"]) => {
             let month = query.get("month").map(String::as_str);
@@ -1732,6 +1740,9 @@ pub fn dispatch(
             wrap_deleted(tax_reserve::delete_snapshot(conn, id, ACTOR))
         }
 
+        ("GET", ["tax-report", "years"]) => wrap(crate::services::tax_report::years(conn)),
+        ("GET", ["tax-report", "filing-sheet"]) => wrap(required_rules_year(&query)
+            .and_then(|year| crate::services::tax_report::filing_sheet(conn, year))),
         ("GET", ["tax-report"]) => {
             let year = match parse_year_query(query.get("year")) {
                 Ok(y) => y,
@@ -2007,5 +2018,130 @@ fn wrap_deleted(res: Result<bool, CoreError>) -> ApiResponse {
         Ok(true) => ApiResponse::no_content(),
         Ok(false) => ApiResponse::err(404, "not_found", None),
         Err(e) => ApiResponse::from_error(e),
+    }
+}
+
+fn dispatch_imports(
+    conn: &mut Connection,
+    ctx: &RouterContext,
+    method: &str,
+    path: &[&str],
+    body: Value,
+    query: &HashMap<String, String>,
+) -> ApiResponse {
+    use crate::services::csv_import::*;
+    let missing = || ApiResponse::err(404, "not_found", None);
+    let profile = |body| {
+        serde_json::from_value(body).map_err(|_| {
+            CoreError::validation_coded(
+                "invalid_import_profile",
+                "取込プロファイルの設定が不正です",
+            )
+        })
+    };
+    match (method, path) {
+        ("GET", ["profiles"]) => wrap(list_import_profiles(conn)),
+        ("POST", ["profiles"]) => {
+            wrap_created(profile(body).and_then(|p| create_import_profile(conn, p, ACTOR)))
+        }
+        (method, ["profiles", raw]) => {
+            let Some(id) = parse_id(raw) else {
+                return missing();
+            };
+            match method {
+                "GET" => wrap_opt(get_import_profile(conn, id)),
+                "PUT" => {
+                    wrap_opt(profile(body).and_then(|p| update_import_profile(conn, id, p, ACTOR)))
+                }
+                "DELETE" => wrap_deleted(delete_import_profile(conn, id, ACTOR)),
+                _ => missing(),
+            }
+        }
+        ("POST", ["preview"]) => {
+            let input = match parse_body(body) {
+                Ok(v) => v,
+                Err(e) => return e,
+            };
+            match stage_import(conn, input, ACTOR) {
+                Err(CoreError::Conflict { code, message: sha }) if code == "duplicate_file" => {
+                    match active_file(conn, &sha) {
+                        Ok(Some((id, status))) => ApiResponse::json(
+                            409,
+                            json!({"error":code,"message":"同じファイルが既にあります","existingBatchId":id,"existingStatus":status}),
+                        ),
+                        Ok(None) => ApiResponse::err(409, &code, None),
+                        Err(e) => ApiResponse::from_error(e),
+                    }
+                }
+                result => wrap_created(result),
+            }
+        }
+        ("GET", ["batches"]) => wrap(list_import_batches(
+            conn,
+            query.get("status").map(String::as_str),
+        )),
+        (method, ["batches", raw, rest @ ..]) => {
+            let Some(id) = parse_id(raw) else {
+                return missing();
+            };
+            match (method, rest) {
+                ("GET", []) => wrap_opt(get_import_batch(conn, id)),
+                ("GET", ["rows"]) => {
+                    let (Ok(offset), Ok(limit)) = (
+                        parse_opt_nonneg_i64(query.get("offset")),
+                        parse_opt_nonneg_i64(query.get("limit")),
+                    ) else {
+                        return ApiResponse::err(400, "invalid_payload", None);
+                    };
+                    wrap_opt(list_import_rows(
+                        conn,
+                        id,
+                        ImportRowQuery {
+                            status: query.get("status").cloned(),
+                            offset: offset.unwrap_or(0),
+                            limit: limit.unwrap_or(200),
+                        },
+                    ))
+                }
+                ("POST", ["discard" | "refresh"]) => {
+                    if !body.is_null() && body != json!({}) {
+                        return ApiResponse::err(400, "invalid_payload", None);
+                    }
+                    if rest == ["discard"] {
+                        wrap(discard_import_batch(conn, id, ACTOR))
+                    } else {
+                        wrap_opt(refresh_import_batch(conn, id, ACTOR))
+                    }
+                }
+                ("POST", ["confirm"]) => {
+                    if body["confirm"] != true || body["previewDigest"].as_str().is_none() {
+                        return ApiResponse::err(400, "import_confirmation_required", None);
+                    }
+                    match parse_body(body) {
+                        Ok(v) => wrap(confirm_import_batch(conn, id, v, ACTOR)),
+                        Err(e) => e,
+                    }
+                }
+                ("POST", ["revert"]) => {
+                    if body["confirm"] != true {
+                        return ApiResponse::err(400, "revert_confirmation_required", None);
+                    }
+                    let input = match parse_body(body) {
+                        Ok(v) => v,
+                        Err(e) => return e,
+                    };
+                    match revert_import_batch(conn, ctx, id, input, ACTOR) {
+                        Ok(outcome) => ApiResponse::ok(outcome),
+                        Err(RevertFailure::Error(e)) => ApiResponse::from_error(e),
+                        Err(RevertFailure::Blocked(blockers)) => ApiResponse::json(
+                            409,
+                            json!({"error":"batch_revert_blocked","message":"変更または参照された取引があります","blockerCount":blockers.len(),"blockers":blockers}),
+                        ),
+                    }
+                }
+                _ => missing(),
+            }
+        }
+        _ => missing(),
     }
 }

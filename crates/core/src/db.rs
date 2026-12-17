@@ -79,6 +79,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0017_order_receivable_events.sql",
         include_str!("../migrations/0017_order_receivable_events.sql"),
     ),
+    (
+        "0018_csv_import.sql",
+        include_str!("../migrations/0018_csv_import.sql"),
+    ),
+    (
+        "0019_ledger_list_indexes.sql",
+        include_str!("../migrations/0019_ledger_list_indexes.sql"),
+    ),
 ];
 
 pub const MIGRATION_COUNT: i64 = MIGRATIONS.len() as i64;

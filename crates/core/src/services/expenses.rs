@@ -500,10 +500,23 @@ pub fn summarize_expenses_by_month(
     month: Option<&str>,
 ) -> CoreResult<Vec<MonthlyExpenseSummary>> {
     let mut groups = BTreeMap::<String, Totals>::new();
-    for exp in list_expenses(conn)? {
-        let key = year_month(&exp.spent_at)?;
+    // This summary is requested alongside each ledger. Only read the month and money columns.
+    let (lo, hi) = month.map_or_else(
+        || (String::new(), "\u{10ffff}".to_owned()),
+        |m| (m.to_owned(), format!("{m}~")),
+    );
+    let mut stmt = conn.prepare(
+        "SELECT spent_at, amount_tax_included, tax_amount FROM expenses
+         WHERE spent_at >= ?1 AND spent_at < ?2",
+    )?;
+    let mut rows = stmt.query(params![lo, hi])?;
+    while let Some(row) = rows.next()? {
+        let key = year_month(&row.get::<_, String>(0)?)?;
         if month.is_none_or(|selected| selected == key) {
-            groups.entry(key).or_default().add(&exp);
+            let group = groups.entry(key).or_default();
+            group.amount += i128::from(row.get::<_, i64>(1)?);
+            group.tax += i128::from(row.get::<_, Option<i64>>(2)?.unwrap_or_default());
+            group.count += 1;
         }
     }
     groups
@@ -686,4 +699,84 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Expense> {
         business_use_ratio_bps: row.get(13)?,
         deductible_amount_tax_included: row.get(14)?,
     })
+}
+
+#[derive(Deserialize)]
+pub struct CategoryBatch {
+    items: Vec<CategoryChange>,
+    category: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CategoryChange {
+    id: i64,
+    expected_category: String,
+}
+
+pub fn bulk_category(
+    conn: &mut Connection,
+    input: CategoryBatch,
+    actor: &str,
+) -> CoreResult<serde_json::Value> {
+    let category = input.category.trim();
+    let mut ids = std::collections::HashSet::new();
+    if !(1..=100).contains(&category.chars().count())
+        || !(1..=200).contains(&input.items.len())
+        || input.items.iter().any(|item| {
+            item.id <= 0
+                || !ids.insert(item.id)
+                || !(1..=100).contains(&item.expected_category.trim().chars().count())
+        })
+    {
+        return Err(CoreError::validation(
+            "対象は重複なしで1〜200件、カテゴリは1〜100文字です",
+        ));
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut changes = Vec::new();
+    for item in &input.items {
+        let before = get_expense(&tx, item.id)?
+            .ok_or_else(|| CoreError::not_found("経費が見つかりません"))?;
+        if before.category == category {
+            continue;
+        }
+        if before.category != item.expected_category {
+            return Err(CoreError::conflict(
+                "category_changed",
+                "カテゴリが変更されています。再読み込みしてください",
+            ));
+        }
+        changes.push(before);
+    }
+    for before in &changes {
+        backup_deleted_row(&tx, actor, ENTITY, before.id, before)?;
+        let mut after = before.clone();
+        after.category = category.to_owned();
+        write_audit(
+            &tx,
+            actor,
+            "update",
+            ENTITY,
+            Some(before.id.to_string()),
+            Some(&sanitize_for_audit(before)?),
+            Some(&sanitize_for_audit(&after)?),
+        )?;
+    }
+    for before in &changes {
+        if tx.execute(
+            "UPDATE expenses SET category=?1 WHERE id=?2 AND category=?3",
+            params![category, before.id, before.category],
+        )? != 1
+        {
+            return Err(CoreError::conflict(
+                "category_changed",
+                "カテゴリを変更できませんでした",
+            ));
+        }
+    }
+    tx.commit()?;
+    Ok(
+        serde_json::json!({"updatedCount":changes.len(),"unchangedCount":input.items.len()-changes.len()}),
+    )
 }

@@ -1,3 +1,4 @@
+import { missingTarget, useAgendaRow } from '../lib/agenda.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, invokeTauri, isTauriDesktop } from '../api.js';
@@ -70,13 +71,17 @@ function DesktopAttachments() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
 
+  const target = useAgendaRow('attachmentId', rows, busy);
   async function load(queryText: string) {
     setRows(await api.get<Entry[]>(`/api/attachments${queryText}`));
   }
 
   useEffect(() => {
+    setFilters({});
+    setQuery('');
+    setBusy(true);
     void load('').catch((err: unknown) => setError(errorText(err))).finally(() => setBusy(false));
-  }, []);
+  }, [target.id]);
 
   async function run(operation: () => Promise<string>) {
     setBusy(true);
@@ -147,6 +152,7 @@ function DesktopAttachments() {
     <>
       <h1>証憑ストレージ</h1>
       <p className="lead">添付ファイルをローカルに保管し、取引日・金額・取引先名で検索できます。</p>
+      {target.missing && <p role="status">{missingTarget}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {status && <p role="status" className="saved">{status}</p>}
 
@@ -210,7 +216,7 @@ function DesktopAttachments() {
                 if (row.counterparty) prefill.set('vendor', row.counterparty);
                 if (row.amountTaxIncluded != null) prefill.set('amount', String(row.amountTaxIncluded));
                 return (
-                  <tr key={row.id}>
+                  <tr key={row.id} id={'attachmentId-' + row.id} tabIndex={-1}>
                     <td>{row.label ?? row.originalFilename ?? `証憑 ${row.id}`}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{row.transactionDate ?? '—'}</td>
                     <td className="num">{row.amountTaxIncluded != null ? formatYen(row.amountTaxIncluded) : '—'}</td>

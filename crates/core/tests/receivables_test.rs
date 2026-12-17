@@ -423,9 +423,9 @@ fn frozen_node_backup_upgrades_once_and_preserves_route_results() {
     );
     assert_eq!(result.status, 200, "{}", result.body);
     assert_eq!(manifest["migrations"], 16);
-    assert_eq!(result.body["migrations"], 17);
+    assert_eq!(result.body["migrations"], free_worker_core::db::MIGRATION_COUNT);
     let version = migrate(&mut conn).unwrap();
-    assert_eq!(version.already_at_version, 17);
+    assert_eq!(version.already_at_version, free_worker_core::db::MIGRATION_COUNT as usize);
     assert!(version.applied.is_empty());
     assert_eq!(
         conn.query_row("SELECT COUNT(*) FROM order_receivable_events", [], |r| r

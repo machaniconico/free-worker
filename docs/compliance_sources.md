@@ -35,6 +35,10 @@ S1〜S15 の確認日は 2026-06-09。一次情報は `docs/reference/sources.md
 | S23 | [国税庁 副業の確定申告(No.1900)・給与所得控除(No.1410) / 総務省 個人住民税](https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1900.htm) | 副業給与合算・20万円ルール（住民税申告要の注意）・住民税普通徴収確認 |
 | S24 | [国税庁 青色事業専従者給与(No.2075)・年末調整(No.2662)](https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2075.htm) | 任意給与モジュール：専従者届出・控除重複禁止・年末調整チェック |
 | S25 | [厚生労働省 国民健康保険の保険料・保険税](https://www.mhlw.go.jp/stf/newpage_21517.html) | 国民健康保険料の概算・賦課限度額・社会保険料控除 |
+| S26 | [国税庁 令和7年分の確定申告書・決算書・収支内訳書](https://www.nta.go.jp/taxes/shiraberu/shinkoku/syotoku/r07.htm) | 転記順の参考。対象年分の様式と照合 |
+| S27 | [国税庁 必要経費の知識（No.2210）](https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2210.htm) | 家事関連費・事業利用分の確認 |
+
+S26・S27 の確認日は実装計画記載の資料を照合した日（2026-12-18）。公式サイトの再確認は未実施。
 
 - 年間カレンダーの祝日と振替休日。[内閣府「国民の祝日」](https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html)
 - 2025年分・2026年分の所得控除を確認する資料。[国税庁「基礎控除」](https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1199.htm)・[国税庁「給与所得控除」](https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1410.htm)

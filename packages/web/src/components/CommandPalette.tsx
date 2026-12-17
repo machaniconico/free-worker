@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
-import { formatYen } from '../lib/format.js';
+import { toJapaneseError } from '../lib/format.js';
+import { canonicalUrl, WORKSPACES } from '../lib/workspaces.js';
 
 export interface CommandItem {
   id: string;
@@ -42,10 +43,35 @@ const STATIC_COMMANDS: ReadonlyArray<CommandItem> = [
   { id: 'nav-settings', label: '設定・稼働状況', sub: '画面移動', to: '/settings', keywords: '設定 稼働状況 通知 AI settings' },
 ];
 
-interface SearchRecord {
-  orders: Array<{ id?: string | number; orderNo?: string; productTitle?: string; orderedAt?: string; amountTaxIncluded?: number }>;
-  expenses: Array<{ id?: number; vendor?: string | null; category: string; spentAt: string; amountTaxIncluded: number }>;
-  customers: Array<{ id: number; name: string }>;
+const destinations = {
+  order: ['/sales', '注文'], expense: ['/expenses', '経費'], customer: ['/customers', '顧客'],
+  vendor: ['/subcontractors', '外注先'], attachment: ['/attachments', '証憑'], obligation: ['/checklist', 'チェックリスト'],
+} as const;
+interface Hit { type: keyof typeof destinations; id: number; label: string; subtitle: string }
+type Groups = Record<string, Hit[]>;
+export function commandFor(hit: Hit): CommandItem {
+  const [path, type] = destinations[hit.type];
+  return { id: hit.type + hit.id, label: type + '・' + hit.label, sub: hit.subtitle,
+    keywords: '', to: canonicalUrl(path) + '?' + hit.type + 'Id=' + hit.id };
+}
+
+const storageKey = 'free-worker.recentPaths';
+const paths = new Set<string>(WORKSPACES.flatMap(w => w.tabs.map(t => t.path)));
+export function recentPaths(current: string, stored: unknown): string[] {
+  return [...new Set([current, ...(Array.isArray(stored) ? stored : [])]
+    .filter((p): p is string => typeof p === 'string' && paths.has(p)))].slice(0, 8);
+}
+
+export function scheduleSearch(query: string, composing: boolean, publish: (items: CommandItem[]) => void,
+  fail: (message: string) => void) {
+  let active = true;
+  if (!query.trim() || composing) return () => {};
+  const timer = setTimeout(() => {
+    void api.get<{groups: Groups}>('/api/search?q=' + encodeURIComponent(query.trim()))
+      .then(({groups}) => { if (active) publish(Object.values(groups).flat().map(commandFor)); })
+      .catch((e: unknown) => { if (active) fail(toJapaneseError(e)); });
+  }, 150);
+  return () => { active = false; clearTimeout(timer); };
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -55,7 +81,29 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [records, setRecords] = useState<SearchRecord | null>(null);
+  const [records, setRecords] = useState<CommandItem[]>([]);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [composing, setComposing] = useState(false);
+  const [error, setError] = useState('');
+  const sequence = useRef(0);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    let stored: unknown;
+    try { stored = JSON.parse(localStorage.getItem(storageKey) ?? '[]'); } catch { stored = []; }
+    const paths = recentPaths(pathname, stored);
+    setRecent(paths);
+    try { localStorage.setItem(storageKey, JSON.stringify(paths)); } catch { /* storage unavailable */ }
+  }, [pathname]);
+
+  useEffect(() => {
+    const n = ++sequence.current;
+    setRecords([]);
+    setError('');
+    if (!open) return;
+    return scheduleSearch(query, composing, items => {
+      if (sequence.current === n) setRecords(items);
+    }, message => { if (sequence.current === n) setError(message); });
+  }, [query, composing, open]);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -65,67 +113,26 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       setQuery('');
       setSelectedIndex(0);
       window.setTimeout(() => inputRef.current?.focus(), 0);
-      // ローカルDBから検索対象を一度だけ取得（完全ローカル）
-      if (!records) {
-        Promise.all([
-          api.get<SearchRecord['orders']>('/api/sales').catch(() => []),
-          api.get<SearchRecord['expenses']>('/api/expenses').catch(() => []),
-          api.get<SearchRecord['customers']>('/api/customers').catch(() => []),
-        ]).then(([orders, expenses, customers]) => setRecords({ orders, expenses, customers }));
-      }
+      setComposing(false);
     } else if (!open && el.open) {
       el.close();
     }
-  }, [open, records]);
+  }, [open]);
 
   const items = useMemo<CommandItem[]>(() => {
-    const q = query.trim().toLowerCase();
-    const base = q
-      ? STATIC_COMMANDS.filter((c) => `${c.label} ${c.sub} ${c.keywords}`.toLowerCase().includes(q))
-      : STATIC_COMMANDS.slice(0, 12);
+    const q = query.normalize('NFKC').trim().toLowerCase();
+    if (q) return [...STATIC_COMMANDS.filter(c =>
+      `${c.label} ${c.sub} ${c.keywords}`.toLowerCase().includes(q)), ...records];
+    const history = recent.flatMap(path => {
+      const command = STATIC_COMMANDS.find(c => canonicalUrl(c.to) === path);
+      return command ? [{...command, sub: '最近使った画面'}] : [];
+    });
+    return [...history, ...STATIC_COMMANDS.filter(c => !recent.includes(canonicalUrl(c.to)))];
+  }, [query, records, recent]);
 
-    if (q.length < 2 || !records) return base;
-
-    const dynamic: CommandItem[] = [];
-    for (const c of records.customers) {
-      if (c.name.toLowerCase().includes(q)) {
-        dynamic.push({
-          id: `cust-${c.id}`,
-          label: `顧客: ${c.name}`,
-          sub: '売上を検索',
-          to: `/sales?scope=all&q=${encodeURIComponent(c.name)}`,
-          keywords: c.name,
-        });
-      }
-    }
-    for (const o of records.orders) {
-      const hay = `${o.orderNo ?? ''} ${o.productTitle ?? ''} ${o.orderedAt ?? ''} ${o.amountTaxIncluded ?? ''}`.toLowerCase();
-      if (hay.includes(q)) {
-        dynamic.push({
-          id: `order-${o.id}`,
-          label: `注文: ${o.productTitle ?? o.orderNo ?? `#${o.id}`}`,
-          sub: `${o.orderedAt ?? ''} / ${o.amountTaxIncluded != null ? formatYen(o.amountTaxIncluded) : ''}`,
-          to: `/sales?scope=all&q=${encodeURIComponent(String(o.orderNo ?? o.productTitle ?? ''))}`,
-          keywords: hay,
-        });
-      }
-      if (dynamic.length >= 12) break;
-    }
-    for (const e of records.expenses) {
-      const hay = `${e.vendor ?? ''} ${e.category} ${e.spentAt} ${e.amountTaxIncluded}`.toLowerCase();
-      if (hay.includes(q)) {
-        dynamic.push({
-          id: `exp-${e.id}`,
-          label: `経費: ${e.vendor || e.category} (${e.category})`,
-          sub: `${e.spentAt} / ${formatYen(e.amountTaxIncluded)}`,
-          to: `/expenses?scope=all&q=${encodeURIComponent(e.vendor || e.category)}`,
-          keywords: hay,
-        });
-      }
-      if (dynamic.length >= 18) break;
-    }
-    return [...base, ...dynamic].slice(0, 20);
-  }, [query, records]);
+  useEffect(() => {
+    dialogRef.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block: 'nearest'});
+  }, [selectedIndex]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -133,7 +140,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const execute = (item: CommandItem) => {
     onClose();
-    navigate(item.to);
+    // 旧URLのまま遷移すると、表示中の画面へのクイック操作で画面が作り直される。
+    navigate(canonicalUrl(item.to));
   };
 
   if (!open) return null;
@@ -156,11 +164,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           ref={inputRef}
           type="search"
           className="cmd-input"
-          placeholder="画面移動・新規登録・顧客/注文/経費を検索…"
+          placeholder="画面移動・新規登録・帳簿・顧客・外注先・証憑・チェックリストを検索…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={e => { setQuery(e.currentTarget.value); setComposing(false); }}
+          onChange={e => { setQuery(e.target.value); setRecords([]); }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing || e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'ArrowDown') {
               e.preventDefault();
               setSelectedIndex((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
@@ -174,9 +184,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           }}
         />
       </div>
+      {error && <p role="alert">{error}</p>}
       <div className="cmd-list" role="listbox">
         {items.length === 0 ? (
-          <p className="muted" style={{ padding: '14px 12px', margin: 0 }}>一致する項目がありません。</p>
+          <p className="muted">一致する項目がありません。</p>
         ) : (
           items.map((item, idx) => (
             <button

@@ -175,3 +175,66 @@ pub(crate) fn escape_cell(value: &str) -> String {
         guarded
     }
 }
+
+/// 取込用。重複ヘッダ・空レコード・先頭のアポストロフィを保持する。
+pub fn parse_csv_strict(text: &str) -> crate::error::CoreResult<Vec<Vec<String>>> {
+    let mut rows = Vec::new();
+    visit_csv_strict(text, |_, row| {
+        rows.push(row);
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+/// 一行ずつ処理し、行数超過時に残りのレコードを展開せず中断できる。
+pub(crate) fn visit_csv_strict(
+    text: &str,
+    mut visit: impl FnMut(usize, Vec<String>) -> crate::error::CoreResult<()>,
+) -> crate::error::CoreResult<()> {
+    let mut number = 1;
+    let invalid =
+        || crate::error::CoreError::validation_coded("invalid_csv", "CSV の引用符が不正です");
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    let mut chars = text.chars().peekable();
+    let mut quoted = false;
+    let mut closed = false;
+    while let Some(ch) = chars.next() {
+        if quoted {
+            if ch != '"' {
+                cell.push(ch)
+            } else if chars.peek() == Some(&'"') {
+                chars.next();
+                cell.push('"')
+            } else {
+                quoted = false;
+                closed = true;
+            }
+            continue;
+        }
+        match ch {
+            ',' | '\n' | '\r' => {
+                row.push(std::mem::take(&mut cell));
+                closed = false;
+                if ch != ',' {
+                    if ch == '\r' && chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    visit(number, std::mem::take(&mut row))?;
+                    number += 1;
+                }
+            }
+            '"' if cell.is_empty() && !closed => quoted = true,
+            _ if ch == '"' || closed => return Err(invalid()),
+            _ => cell.push(ch),
+        }
+    }
+    if quoted {
+        return Err(invalid());
+    }
+    if !row.is_empty() || !cell.is_empty() || closed {
+        row.push(cell);
+        visit(number, row)?;
+    }
+    Ok(())
+}

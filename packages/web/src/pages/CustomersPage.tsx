@@ -1,3 +1,4 @@
+import { missingTarget, useAgendaRow } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -48,6 +49,11 @@ export function CustomersPage() {
       .catch((e: unknown) => setError(String(e)));
   };
 
+  const target = useAgendaRow('customerId', customers, loading);
+  useEffect(() => {
+    if (target.row?.id) loadConsents(target.row.id);
+  }, [target.row]);
+
   const addCustomer = async () => {
     setError(null);
     try {
@@ -89,6 +95,7 @@ export function CustomersPage() {
   return (
     <div>
       <h1>顧客・同意管理</h1>
+      {target.missing && <p role="status">{missingTarget}</p>}
       <p className="lead">顧客情報と同意記録を管理します。</p>
 
       <section className="card" style={{ borderColor: 'var(--accent)', borderWidth: 1 }}>
@@ -108,7 +115,7 @@ export function CustomersPage() {
           {customers.length === 0 && !loading && <p style={{ color: 'var(--muted)' }}>顧客がいません。</p>}
           {customers.map((c, i) => (
             <div
-              key={c.id ?? i}
+              key={c.id ?? i} id={'customerId-' + c.id} tabIndex={-1}
               onClick={() => c.id && loadConsents(c.id)}
               style={{
                 padding: '8px 10px', borderRadius: 8, cursor: 'pointer', marginBottom: 4,

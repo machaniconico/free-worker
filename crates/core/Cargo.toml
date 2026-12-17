@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["functions"] }
+# Already linked via url/idna. Use the same bundled Unicode data offline.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -19,3 +21,4 @@ url.workspace = true
 tempfile.workspace = true
 tar.workspace = true
 flate2.workspace = true
+encoding_rs.workspace = true

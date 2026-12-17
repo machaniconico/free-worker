@@ -434,12 +434,18 @@ fn update_order_in_tx(
 
 pub fn delete_order(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<bool> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let Some(before) = get_order(&tx, id)? else {
+    let deleted = delete_order_in_tx(&tx, id, actor)?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
+pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreResult<bool> {
+    let Some(before) = get_order(tx, id)? else {
         return Ok(false);
     };
-    backup_deleted_row(&tx, actor, ORDER_ENTITY, id, &before)?;
+    backup_deleted_row(tx, actor, ORDER_ENTITY, id, &before)?;
     write_audit::<_, ()>(
-        &tx,
+        tx,
         actor,
         "delete",
         ORDER_ENTITY,
@@ -448,10 +454,9 @@ pub fn delete_order(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<b
         None,
     )?;
     tx.execute("DELETE FROM invoices WHERE order_id = ?1", [id])?;
-    receivables::backup_events(&tx, id, actor)?;
-    delete_order_payments_in_tx(&tx, id, actor)?;
+    receivables::backup_events(tx, id, actor)?;
+    delete_order_payments_in_tx(tx, id, actor)?;
     tx.execute("DELETE FROM orders WHERE id = ?1", [id])?;
-    tx.commit()?;
     Ok(true)
 }
 

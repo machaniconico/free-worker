@@ -750,7 +750,7 @@ pub fn compare(
     Ok(result)
 }
 
-fn compare_in_tx(
+pub(crate) fn compare_in_tx(
     conn: &Connection,
     year: i32,
     options: InvoiceOptions,

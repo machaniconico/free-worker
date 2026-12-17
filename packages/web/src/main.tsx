@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { App } from './App.js';
+import { createAppRouter } from './components/LegacyRedirect.js';
 import { isTauriDesktop } from './api.js';
 import { initTheme } from './lib/theme.js';
+import { buildChildRoutes, type CanonicalPath, type PrintPath } from './lib/workspaces.js';
 import { HomePage } from './pages/HomePage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
@@ -33,41 +35,46 @@ import { AccountingExportPage } from './pages/AccountingExportPage.js';
 import { PurchaseOrderPrintPage } from './pages/PurchaseOrderPrintPage.js';
 import './styles.css';
 
-const router = createBrowserRouter([
-  {
-    path: '/',
-    element: <App />,
-    children: [
-      { index: true, element: <HomePage /> },
-      { path: 'dashboard', element: <DashboardPage /> },
-      { path: 'cashflow', element: <CashflowPage /> },
-      { path: 'profile', element: <ProfilePage /> },
-      { path: 'checklist', element: <ChecklistPage /> },
-      { path: 'products', element: <ProductsPage /> },
-      { path: 'sales', element: <SalesPage /> },
-      { path: 'expenses', element: <ExpensesPage /> },
-      { path: 'attachments', element: <AttachmentsPage /> },
-      { path: 'fixed-assets', element: <FixedAssetsPage /> },
-      { path: 'subcontractors', element: <SubcontractorsPage /> },
-      { path: 'accounting-export', element: <AccountingExportPage /> },
-      { path: 'purchase-order/:orderId', element: <PurchaseOrderPrintPage /> },
-      { path: 'backup', element: <BackupPage /> },
-      { path: 'documents', element: <DocumentsPage /> },
-      { path: 'customers', element: <CustomersPage /> },
-      { path: 'content', element: <ContentPage /> },
-      { path: 'audit', element: <AuditPage /> },
-      { path: 'tax', element: <TaxReportPage /> },
-      { path: 'quotes', element: <QuotesPage /> },
-      { path: 'quotes/:id/print', element: <QuotePrintPage /> },
-      { path: 'recurring', element: <RecurringBillingPage /> },
-      { path: 'invoice/:orderId', element: <InvoicePrintPage /> },
-      { path: 'receipt/:orderId', element: <ReceiptPrintPage /> },
-      { path: 'delivery-note/:orderId', element: <DeliveryNotePrintPage /> },
-      { path: 'settings', element: <SettingsPage /> },
-      { path: 'rule-packs', element: <RulePacksPage /> },
-    ],
-  },
-]);
+const PAGES: Record<CanonicalPath, ReactNode> = {
+  '/work/overview/home': <HomePage />,
+  '/work/overview/dashboard': <DashboardPage />,
+  '/work/overview/cashflow': <CashflowPage />,
+  '/work/sales/orders': <SalesPage />,
+  '/work/sales/quotes': <QuotesPage />,
+  '/work/sales/recurring': <RecurringBillingPage />,
+  '/work/products/catalog': <ProductsPage />,
+  '/work/customers/directory': <CustomersPage />,
+  '/work/expenses/ledger': <ExpensesPage />,
+  '/work/expenses/attachments': <AttachmentsPage />,
+  '/work/assets/register': <FixedAssetsPage />,
+  '/work/subcontracts/vendors': <SubcontractorsPage />,
+  '/work/tax/report': <TaxReportPage />,
+  '/work/tax/checklist': <ChecklistPage />,
+  '/work/tax/rules': <RulePacksPage />,
+  '/work/documents/library': <DocumentsPage />,
+  '/work/accounting/export': <AccountingExportPage />,
+  '/work/content/projects': <ContentPage />,
+  '/work/system/profile': <ProfilePage />,
+  '/work/system/backup': <BackupPage />,
+  '/work/system/audit': <AuditPage />,
+  '/work/system/settings': <SettingsPage />,
+};
+
+const PRINT_PAGES: Record<PrintPath, ReactNode> = {
+  'invoice/:orderId': <InvoicePrintPage />,
+  'receipt/:orderId': <ReceiptPrintPage />,
+  'delivery-note/:orderId': <DeliveryNotePrintPage />,
+  'quotes/:id/print': <QuotePrintPage />,
+  'purchase-order/:orderId': <PurchaseOrderPrintPage />,
+};
+
+const router = createAppRouter(
+  (legacyLoader) =>
+    createBrowserRouter([
+      { path: '/', element: <App />, children: buildChildRoutes(PAGES, PRINT_PAGES, legacyLoader) },
+    ]),
+  window,
+);
 
 if (isTauriDesktop() && navigator.userAgent.includes('Windows')) {
   document.documentElement.classList.add('windows-desktop');

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { Drawer } from '../components/Drawer.js';
-import { EmptyState } from '../components/EmptyState.js';
+import { DataTable } from '../components/DataTable.js';
+import { type LedgerRow, useLedgerDetail, yen } from '../lib/ledgerList.js';
 import { useToast } from '../components/ToastProvider.js';
 import {
   calcTaxIncludedInt,
@@ -37,6 +38,7 @@ interface Order {
 interface Customer {
   id: number;
   name: string;
+  displayName?: string;
 }
 
 interface SalesSummary {
@@ -93,7 +95,6 @@ const STATUS_OPTIONS = [
 
 type ScopeFilter = 'month' | 'all';
 type StatusFilter = 'all' | 'unpaid' | 'paid' | 'refunded';
-type SortKey = 'orderedAt' | 'amount';
 
 function orderAmount(o: Order): number {
   if (typeof o.amountTaxIncluded === 'number') return o.amountTaxIncluded;
@@ -101,7 +102,18 @@ function orderAmount(o: Order): number {
   return 0;
 }
 
-function orderStatus(o: Order): string {
+interface SaleRow extends LedgerRow {
+  orderNo: string;
+  orderedAt: string;
+  productTitle: string | null;
+  customerName: string | null;
+  withholdingTax: string | null;
+  unpaidAmount: string;
+  paymentStatus: string;
+  refundStatus: string;
+}
+
+function orderStatus(o: Pick<Order, 'refundStatus' | 'paymentStatus' | 'status'>): string {
   if (o.refundStatus === 'refunded') return 'refunded';
   if (typeof o.paymentStatus === 'string' && o.paymentStatus) return o.paymentStatus;
   if (typeof o.status === 'string' && o.status) return o.status;
@@ -122,10 +134,7 @@ export function SalesPage() {
   })();
   const keyword = searchParams.get('q') || '';
 
-  const [sortKey, setSortKey] = useState<SortKey>('orderedAt');
-  const [sortAsc, setSortAsc] = useState(false);
-
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [revision, setRevision] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [summary, setSummary] = useState<SalesSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -168,21 +177,20 @@ export function SalesPage() {
 
   const updateParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(searchParams);
+    next.delete('orderId');
     if (!value) next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
   };
 
-  const load = () => {
+  const loadSummary = () => {
     setLoading(true);
     setError(null);
     Promise.all([
-      api.get<Order[]>('/api/sales'),
       api.get<SalesSummary[]>(`/api/sales/summary?month=${month}`),
       api.get<Customer[]>('/api/customers').catch(() => [] as Customer[]),
     ])
-      .then(([o, s, c]) => {
-        setOrders(o);
+      .then(([s, c]) => {
         setSummary(s.find((row) => row.month === month) ?? null);
         setCustomers(c);
       })
@@ -190,7 +198,11 @@ export function SalesPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [month]);
+  useEffect(loadSummary, [month]);
+  const load = () => {
+    setRevision(v => v + 1);
+    loadSummary();
+  };
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -198,51 +210,6 @@ export function SalesPage() {
       updateParam('new', null);
     }
   }, [searchParams]);
-
-  const customerMap = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const c of customers) map.set(c.id, c.name);
-    return map;
-  }, [customers]);
-
-  const filteredOrders = useMemo(() => {
-    const q = keyword.trim().toLowerCase();
-    const list = orders.filter((o) => {
-      if (scope === 'month') {
-        const d = String(o.orderedAt ?? '');
-        if (!d.startsWith(month)) return false;
-      }
-      const st = orderStatus(o);
-      if (statusFilter === 'unpaid' && (o.unpaidAmount == null ? !['unpaid', 'partial', 'pending'].includes(st) : o.unpaidAmount <= 0)) return false;
-      if (statusFilter === 'paid' && st !== 'paid') return false;
-      if (statusFilter === 'refunded' && st !== 'refunded' && st !== 'cancelled') return false;
-      if (q) {
-        const cname = o.customerId ? (customerMap.get(Number(o.customerId)) ?? '') : '';
-        const hay = `${o.orderNo ?? ''} ${o.productTitle ?? ''} ${cname} ${o.orderedAt ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    list.sort((a, b) => {
-      const cmp = sortKey === 'amount'
-        ? orderAmount(a) - orderAmount(b)
-        : String(a.orderedAt ?? '').localeCompare(String(b.orderedAt ?? ''));
-      return sortAsc ? cmp : -cmp;
-    });
-    return list;
-  }, [orders, scope, month, statusFilter, keyword, customerMap, sortKey, sortAsc]);
-
-  const filteredTotals = useMemo(() => {
-    let amount = 0;
-    let tax = 0;
-    let withholding = 0;
-    for (const o of filteredOrders) {
-      amount += orderAmount(o);
-      tax += typeof o.taxAmount === 'number' ? o.taxAmount : 0;
-      withholding += typeof o.withholdingTax === 'number' ? o.withholdingTax : 0;
-    }
-    return { amount, tax, withholding };
-  }, [filteredOrders]);
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -276,19 +243,23 @@ export function SalesPage() {
     setFormOpen(true);
   };
 
+  const originalStatus = useRef('');
   const openEdit = (o: Order) => {
+    originalStatus.current = orderStatus(o);
     setEditId(o.id != null ? String(o.id) : null);
     setFormOrderedAt(typeof o.orderedAt === 'string' && o.orderedAt ? o.orderedAt : todayStr());
     setFormCustomerId(o.customerId != null ? String(o.customerId) : '');
     setFormProductTitle(typeof o.productTitle === 'string' ? o.productTitle : '');
     const amt = orderAmount(o);
-    setFormAmount(amt > 0 || o.amountTaxIncluded === 0 ? String(amt) : '');
+    setFormAmount(amt > 0 || o.amountTaxIncluded === 0 || o.subtotalTaxIncluded === 0 ? String(amt) : '');
     setFormTaxAmount(o.taxAmount != null ? String(o.taxAmount) : '');
     setFormWithholdingTax(o.withholdingTax != null ? String(o.withholdingTax) : '');
     setFormStatus(orderStatus(o));
     setFormError(null);
     setFormOpen(true);
   };
+
+  const detail = useLedgerDetail<Order>('sales', openEdit, setError);
 
   const openDuplicate = (o: Order) => {
     setEditId(null);
@@ -395,10 +366,11 @@ export function SalesPage() {
       orderedAt: formOrderedAt || undefined,
       customerId: formCustomerId ? Number(formCustomerId) : undefined,
       productTitle: formProductTitle || undefined,
+      subtotalTaxIncluded: amountParsed ?? undefined,
       amountTaxIncluded: amountParsed ?? undefined,
       taxAmount: taxParsed ?? undefined,
       withholdingTax: whRaw ? whParsed : null,
-      paymentStatus: editId && orders.some(o => String(o.id) === editId && orderStatus(o) === formStatus)
+      paymentStatus: editId && originalStatus.current === formStatus
         ? undefined : formStatus || undefined,
     };
 
@@ -503,14 +475,6 @@ export function SalesPage() {
     }
   };
 
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortAsc((v) => !v);
-    else {
-      setSortKey(key);
-      setSortAsc(false);
-    }
-  };
-
   return (
     <div>
       <div className="page-header">
@@ -534,7 +498,7 @@ export function SalesPage() {
                 .catch((e: unknown) => toast.error(toJapaneseError(e)))
             }
           >
-            CSV出力（全期間 {orders.length}件）
+            CSV出力（全期間）
           </button>
         </div>
       </div>
@@ -587,8 +551,6 @@ export function SalesPage() {
       {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
       {loading && <p className="muted" style={{ marginTop: 12 }}>読み込み中…</p>}
 
-      {orders.some(o => o.warnings?.includes('invalid_order_date')) &&
-        <p role="status">受注日が不正な注文を集計から除外しています。</p>}
       {summary && (
         <div className="kpi-grid">
           <div className="kpi-card">
@@ -610,105 +572,39 @@ export function SalesPage() {
 
       <section className="card">
         <div className="card-header">
-          <h2>注文一覧（{scope === 'month' ? `${month}分` : '全期間'}・{filteredOrders.length}件）</h2>
+          <h2>注文一覧（{scope === 'month' ? `${month}分` : '全期間'}）</h2>
         </div>
-
-        {!loading && filteredOrders.length === 0 ? (
-          <EmptyState
-            message={orders.length === 0 ? 'まだ注文が登録されていません。' : '条件に一致する注文がありません。'}
-            actionLabel={orders.length === 0 ? '+ 最初の注文を登録' : undefined}
-            onAction={orders.length === 0 ? openCreate : undefined}
-          />
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button" className="sort-btn" onClick={() => toggleSort('orderedAt')}>
-                      注文日 {sortKey === 'orderedAt' ? (sortAsc ? '▲' : '▼') : ''}
-                    </button>
-                  </th>
-                  <th>商品 / 顧客</th>
-                  <th className="num">
-                    <button type="button" className="sort-btn" onClick={() => toggleSort('amount')}>
-                      税込金額 {sortKey === 'amount' ? (sortAsc ? '▲' : '▼') : ''}
-                    </button>
-                  </th>
-                  <th className="num">消費税</th>
-                  <th className="num">源泉徴収</th>
-                  <th>状態</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredOrders.map((o, i) => {
-                  const st = orderStatus(o);
-                  const cname = o.customerId ? customerMap.get(Number(o.customerId)) : undefined;
-                  return (
-                    <tr key={o.id ?? i}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{String(o.orderedAt ?? '—')}</td>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{String(o.productTitle ?? '—')}</div>
-                        {(cname || o.orderNo) && (
-                          <div className="muted" style={{ fontSize: 12 }}>
-                            {[cname, o.orderNo].filter(Boolean).join(' / ')}
-                          </div>
-                        )}
-                      </td>
-                      <td className="num">{formatYen(orderAmount(o))}</td>
-                      <td className="num">{o.taxAmount != null ? formatYen(o.taxAmount) : '—'}</td>
-                      <td className="num">{o.withholdingTax != null ? formatYen(o.withholdingTax) : '—'}</td>
-                      <td>
-                        <span className={orderStatusBadgeClass(st)}>{orderStatusLabel(st)}</span>
-                        {o.unpaidAmount != null && o.unpaidAmount > 0 &&
-                          <div className="muted">未収 {formatYen(o.unpaidAmount)}</div>}
-                      </td>
-                      <td>
-                        <div className="actions" style={{ gap: 4 }}>
-                          {o.id != null && st !== 'cancelled' && st !== 'refunded' && (
-                            <button type="button" className="btn sm primary" onClick={() => openPaymentsDrawer(o)}>
-                              入金
-                            </button>
-                          )}
-                          <button type="button" className="btn sm" onClick={() => openEdit(o)}>編集</button>
-                          <button type="button" className="btn sm" onClick={() => openDuplicate(o)}>複製</button>
-                          {o.id != null && (
-                            <>
-                              <Link to={`/invoice/${o.id}`} className="btn sm">請求書</Link>
-                              {desktop && (
-                                <>
-                                  <Link className="btn sm" to={`/receipt/${o.id}`}>領収書</Link>
-                                  <Link className="btn sm" to={`/delivery-note/${o.id}`}>納品書</Link>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                className="btn sm danger"
-                                onClick={() => setDeleteOrderTarget(o)}
-                              >
-                                削除
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={2}>表示中の合計（{filteredOrders.length}件）</td>
-                  <td className="num">{formatYen(filteredTotals.amount)}</td>
-                  <td className="num">{formatYen(filteredTotals.tax)}</td>
-                  <td className="num">{formatYen(filteredTotals.withholding)}</td>
-                  <td colSpan={2}></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
+        <DataTable<SaleRow> kind="sales" revision={revision} reload={load}
+          filters={new URLSearchParams({scope, month, q: keyword, status: statusFilter}).toString()}
+          columns={['注文日', '商品 / 顧客', '税込金額', '消費税', '源泉徴収', '状態', '操作']}
+          cells={o => {
+            const st = orderStatus(o);
+            const action = (fn: (order: Order) => void) =>
+              detail(o.id, order => fn({...order, productTitle: o.productTitle ?? undefined}));
+            return <>
+              <td>{o.orderedAt}</td>
+              <td>{o.productTitle ?? '—'}<div className="muted">{[o.customerName, o.orderNo].filter(Boolean).join(' / ')}</div></td>
+              <td className="num">{yen(o.amountTaxIncluded)}</td>
+              <td className="num">{yen(o.taxAmount)}</td>
+              <td className="num">{yen(o.withholdingTax)}</td>
+              <td>
+                <span className={orderStatusBadgeClass(st)}>{orderStatusLabel(st)}</span>
+                {BigInt(o.unpaidAmount) > 0n && <div className="muted">未収 {yen(o.unpaidAmount)}</div>}
+              </td>
+              <td><div className="actions">
+                {st !== 'cancelled' && st !== 'refunded' &&
+                  <button className="btn sm primary" onClick={() => action(openPaymentsDrawer)}>入金</button>}
+                <button className="btn sm" onClick={() => action(openEdit)}>編集</button>
+                <button className="btn sm" onClick={() => action(openDuplicate)}>複製</button>
+                <Link to={`/invoice/${o.id}`} className="btn sm">請求書</Link>
+                {desktop && <>
+                  <Link className="btn sm" to={`/receipt/${o.id}`}>領収書</Link>
+                  <Link className="btn sm" to={`/delivery-note/${o.id}`}>納品書</Link>
+                </>}
+                <button className="btn sm danger" onClick={() => action(setDeleteOrderTarget)}>削除</button>
+              </div></td>
+            </>;
+          }} />
       </section>
 
       {/* 注文作成・編集ドロワー */}
@@ -735,7 +631,7 @@ export function SalesPage() {
             <select value={formCustomerId} onChange={(e) => setFormCustomerId(e.target.value)}>
               <option value="">指定なし</option>
               {customers.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
+                <option key={c.id} value={c.id}>{c.displayName ?? c.name}</option>
               ))}
             </select>
           </label>

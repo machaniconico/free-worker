@@ -118,7 +118,7 @@ fn db_migrations_and_checklist_seed_are_idempotent() {
     let source_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM sources", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(source_count, 25);
+    assert_eq!(source_count, 27);
 
     let first = seed_checklist(&mut conn, None).unwrap();
     assert!(first.inserted > 20);
