@@ -24,9 +24,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-fn hash(value: &impl Serialize) -> CoreResult<String> {
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?)))
-}
+use crate::util::hash;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -546,7 +544,7 @@ pub fn list_import_rows(
     }))
 }
 
-fn date(s: &str) -> Option<String> {
+pub(super) fn date(s: &str) -> Option<String> {
     let (day, time) = s
         .split_once(['T', ' '])
         .map_or((s, None), |(d, t)| (d, Some(t)));
@@ -936,23 +934,28 @@ pub(crate) fn active_file(conn: &Connection, sha: &str) -> CoreResult<Option<(i6
         )
         .optional()?)
 }
-pub fn stage_import(
-    conn: &mut Connection,
-    input: StageImportInput,
-    actor: &str,
-) -> CoreResult<ImportPreview> {
+pub(super) fn decode_file(content: &str) -> CoreResult<(Vec<u8>, String)> {
     const MAX: usize = 10_485_760;
     let large = || CoreError::validation_coded("file_too_large", "CSV は10 MiBまでです");
-    if input.content_base64.len() > MAX.div_ceil(3) * 4 {
+    if content.len() > MAX.div_ceil(3) * 4 {
         return Err(large());
     }
     let bytes = STANDARD
-        .decode(&input.content_base64)
+        .decode(content)
         .map_err(|_| CoreError::validation_coded("invalid_base64", "Base64 が不正です"))?;
     if bytes.len() > MAX {
         return Err(large());
     }
     let sha = hex::encode(Sha256::digest(&bytes));
+    Ok((bytes, sha))
+}
+
+pub fn stage_import(
+    conn: &mut Connection,
+    input: StageImportInput,
+    actor: &str,
+) -> CoreResult<ImportPreview> {
+    let (bytes, sha) = decode_file(&input.content_base64)?;
     let tx = conn.transaction_with_behavior(Immediate)?;
     let profile = get_import_profile(&tx, input.profile_id)?
         .ok_or_else(|| CoreError::not_found("import_profile"))?;
@@ -1275,6 +1278,9 @@ fn confirmed(conn: &Connection, id: i64) -> CoreResult<()> {
 // ON DELETE SET NULL も他の取引を変えてしまうので、削除前に検出する。
 fn references(conn: &Connection, row: &ImportRow, blockers: &mut Vec<Value>) -> CoreResult<()> {
     if let Some(id) = row.order_id {
+        if super::bank_reconciliation::linked(conn, Some(id), None)? {
+            blockers.push(json!({"rowNo":row.row_no,"entityType":"order","entityId":id,"reason":"reconciled"}));
+        }
         if conn
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM quotes WHERE converted_order_id=?1
@@ -1376,6 +1382,7 @@ pub fn revert_import_batch(
             (_, Some(expense)) => ("expense", expense),
             _ => return Err(CoreError::Internal("取込先がありません".into()).into()),
         };
+        references(&tx, r, &mut blockers)?;
         if Some(&current) != r.fingerprint.as_ref()
             || replaced.query_row(params![kind, entity_id.to_string(), confirmation], |r| {
                 r.get::<_, bool>(0)
@@ -1385,7 +1392,6 @@ pub fn revert_import_batch(
                 "rowNo": r.row_no, "entityType":kind, "entityId":entity_id, "reason":"modified"
             }));
         } else {
-            references(&tx, r, &mut blockers)?;
             existing.push(r);
         }
     }

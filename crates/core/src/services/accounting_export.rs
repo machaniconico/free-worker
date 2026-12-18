@@ -116,6 +116,10 @@ pub fn put_mapping(
     actor: &str,
 ) -> CoreResult<Mapping> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    use super::period_guard::{assert_writable, Touch};
+    assert_writable(&tx, actor, Touch {
+        entity: "accounting_mapping", entity_id: None, dates: &[], years: &[year],
+    })?;
     let mut known = mappings(&tx, year)?;
     let old = known
         .remove(category)
@@ -203,7 +207,7 @@ impl Format {
             _ => Err(CoreError::validation("仕訳CSVの形式を確認してください")),
         }
     }
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Freee => "freee",
             Self::MfCloud => "mf_cloud",
@@ -215,7 +219,7 @@ impl Format {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-enum Source {
+pub(super) enum Source {
     Sale,
     Payment,
     Expense,
@@ -224,7 +228,7 @@ enum Source {
 }
 
 impl Source {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Sale => "sale",
             Self::Payment => "payment",
@@ -300,7 +304,7 @@ impl Tax {
 pub struct Line {
     account_name: String,
     sub_account: Option<String>,
-    amount: i64,
+    pub(super) amount: i64,
     tax_amount: Option<i64>,
     tax_category: String,
     counterparty: Option<String>,
@@ -313,13 +317,13 @@ pub struct Line {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Journal {
-    date: String,
-    number: usize,
-    source: Source,
-    source_id: i64,
-    memo: String,
-    debit: Vec<Line>,
-    credit: Vec<Line>,
+    pub(super) date: String,
+    pub(super) number: usize,
+    pub(super) source: Source,
+    pub(super) source_id: i64,
+    pub(super) memo: String,
+    pub(super) debit: Vec<Line>,
+    pub(super) credit: Vec<Line>,
 }
 
 #[derive(Serialize)]
@@ -331,9 +335,9 @@ pub struct Warning {
     message: String,
 }
 
-struct JournalBook {
-    journal: Vec<Journal>,
-    warnings: Vec<Warning>,
+pub(super) struct JournalBook {
+    pub(super) journal: Vec<Journal>,
+    pub(super) warnings: Vec<Warning>,
     mappings: BTreeMap<String, Mapping>,
 }
 
@@ -1290,8 +1294,8 @@ fn render_rows(book: &JournalBook, format: Format) -> Vec<Vec<String>> {
 
 #[derive(Serialize)]
 pub struct Totals {
-    debit: i64,
-    credit: i64,
+    pub(super) debit: i64,
+    pub(super) credit: i64,
 }
 
 #[derive(Serialize)]
@@ -1333,19 +1337,29 @@ impl AccountingPreview {
 
 pub fn preview(conn: &Connection, year: i32, format: Format) -> CoreResult<AccountingPreview> {
     let tx = conn.unchecked_transaction()?;
+    let book = journals(&tx, year)?;
+    tx.commit()?;
+    render(book, year, format)
+}
+
+pub(super) fn journals(tx: &Connection, year: i32) -> CoreResult<JournalBook> {
     let mut book = JournalBook {
         journal: Vec::new(),
         warnings: Vec::new(),
-        mappings: mappings(&tx, year)?,
+        mappings: mappings(tx, year)?,
     };
     let key = format!("{year:04}");
-    sales_entries(&tx, &mut book, &key)?;
-    payment_entries(&tx, &mut book, &key)?;
-    expense_entries(&tx, &mut book, &key)?;
-    subcontract_entries(&tx, &mut book, &key)?;
-    depreciation_entries(&tx, &mut book, year)?;
+    sales_entries(tx, &mut book, &key)?;
+    payment_entries(tx, &mut book, &key)?;
+    expense_entries(tx, &mut book, &key)?;
+    subcontract_entries(tx, &mut book, &key)?;
+    depreciation_entries(tx, &mut book, year)?;
     book.journal
         .sort_by(|a, b| (&a.date, a.source, a.source_id).cmp(&(&b.date, b.source, b.source_id)));
+    Ok(book)
+}
+
+pub(super) fn render(mut book: JournalBook, year: i32, format: Format) -> CoreResult<AccountingPreview> {
     for (index, entry) in book.journal.iter_mut().enumerate() {
         entry.number = index + 1;
     }
@@ -1362,7 +1376,6 @@ pub fn preview(conn: &Connection, year: i32, format: Format) -> CoreResult<Accou
         .map(|row| i128::from(row.amount))
         .sum::<i128>();
     let rows = render_rows(&book, format);
-    tx.commit()?;
     Ok(AccountingPreview {
         year,
         format,

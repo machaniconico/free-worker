@@ -118,6 +118,7 @@ pub(crate) fn record_payment_with_fees_in_tx(
     let method = nullable_text(input.method.as_deref());
     let note = nullable_text(input.note.as_deref());
 
+    super::period_guard::dates(tx, actor, PAYMENT_ENTITY, None, &[&paid_on])?;
     let order = get_payment_order(tx, order_id)?
         .ok_or_else(|| CoreError::not_found(format!("order not found: {order_id}")))?;
     if order.payment_status == "cancelled" {
@@ -210,16 +211,25 @@ pub fn list_payments_by_order(conn: &Connection, order_id: i64) -> CoreResult<Ve
 pub fn delete_payment(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<bool> {
     let payment_id = require_positive_int(id, "id")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let Some(before) = get_payment(&tx, payment_id)? else {
+    if super::bank_reconciliation::linked(&tx, None, Some(payment_id))? {
+        return Err(CoreError::conflict("payment_reconciled", "銀行消込から取り消してください"));
+    }
+    let deleted = delete_payment_in_tx(&tx, payment_id, actor)?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
+pub(crate) fn delete_payment_in_tx(tx: &Connection, payment_id: i64, actor: &str) -> CoreResult<bool> {
+    let Some(before) = get_payment(tx, payment_id)? else {
         return Ok(false);
     };
-    let order = get_payment_order(&tx, before.order_id)?
+    super::period_guard::dates(tx, actor, PAYMENT_ENTITY, Some(payment_id), &[&before.paid_on])?;
+    let order = get_payment_order(tx, before.order_id)?
         .ok_or_else(|| CoreError::not_found(format!("order not found: {}", before.order_id)))?;
-    receivables::baseline(&tx, &receivables::current(&tx, before.order_id)?, actor)?;
-    delete_payment_row(&tx, &before, actor)?;
-    receivables::validate_history(&tx, before.order_id)?;
-    refresh_order_payment_status(&tx, &order, actor)?;
-    tx.commit()?;
+    receivables::baseline(tx, &receivables::current(tx, before.order_id)?, actor)?;
+    delete_payment_row(tx, &before, actor)?;
+    receivables::validate_history(tx, before.order_id)?;
+    refresh_order_payment_status(tx, &order, actor)?;
     Ok(true)
 }
 

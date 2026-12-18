@@ -87,6 +87,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0019_ledger_list_indexes.sql",
         include_str!("../migrations/0019_ledger_list_indexes.sql"),
     ),
+    (
+        "0020_bank_reconciliation_and_closing.sql",
+        include_str!("../migrations/0020_bank_reconciliation_and_closing.sql"),
+    ),
 ];
 
 pub const MIGRATION_COUNT: i64 = MIGRATIONS.len() as i64;
@@ -95,6 +99,8 @@ pub const MIGRATION_COUNT: i64 = MIGRATIONS.len() as i64;
 #[serde(rename_all = "camelCase")]
 pub struct MigrationResult {
     pub applied: Vec<String>,
+    /// 今回最後に適用した版。適用不要なら登録済みの件数。
+    /// 中間の欠番だけを補修した場合は、DB 全体の登録件数とは異なる。
     pub already_at_version: usize,
 }
 
@@ -145,7 +151,8 @@ pub fn migrate(conn: &mut Connection) -> CoreResult<MigrationResult> {
     )?;
 
     let mut applied = Vec::new();
-    for (name, sql) in MIGRATIONS {
+    let mut last_applied = None;
+    for (index, (name, sql)) in MIGRATIONS.iter().enumerate() {
         let already: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name = ?1)",
@@ -160,12 +167,16 @@ pub fn migrate(conn: &mut Connection) -> CoreResult<MigrationResult> {
         tx.execute("INSERT INTO schema_migrations (name) VALUES (?1)", [*name])?;
         tx.commit()?;
         applied.push((*name).to_string());
+        last_applied = Some(index + 1);
     }
 
-    let version: i64 = conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))?;
+    let version = match last_applied {
+        Some(version) => version,
+        None => conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))?,
+    };
     Ok(MigrationResult {
         applied,
-        already_at_version: version as usize,
+        already_at_version: version,
     })
 }
 

@@ -90,6 +90,20 @@ export const WORKSPACES = [
   },
 ] as const;
 
+/**
+ * 12ワークスペースの既存タブに追加する画面。サイドバーの項目は増やさない。
+ * 旧URLを持たないため WORKSPACES.tabs とは別に持ち、水平タブの後ろに追加表示する。
+ */
+export const EXTRA_TABS = [
+  { workspace: 'sales', path: '/work/sales/reconciliation', label: '銀行消込' },
+] as const;
+
+export type ExtraPath = (typeof EXTRA_TABS)[number]['path'];
+
+export function extraTabsOf(workspaceId: string) {
+  return EXTRA_TABS.filter((tab) => tab.workspace === workspaceId);
+}
+
 export type Workspace = (typeof WORKSPACES)[number];
 export type CanonicalPath = Workspace['tabs'][number]['path'];
 
@@ -123,6 +137,11 @@ export function canonicalUrl(url: string): string {
   const pathname = cut < 0 ? url : url.slice(0, cut);
   const canonical = CANONICAL_BY_LEGACY.get(pathname.toLowerCase().replace(/(.)\/+$/, '$1'));
   return canonical ? canonical + url.slice(pathname.length) : url;
+}
+
+/** 追加タブのルート。正規URLのみで旧URLの置換は持たない。 */
+export function buildExtraRoutes(pages: Record<ExtraPath, ReactNode>): RouteObject[] {
+  return EXTRA_TABS.map((tab) => ({ path: tab.path.slice(1), element: pages[tab.path] }));
 }
 
 /** App 配下の子ルート。pages の型で全タブ・全帳票の画面指定漏れを検出する。 */

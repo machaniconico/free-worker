@@ -2,6 +2,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum CoreError {
+    #[error("{code}")]
+    PeriodClosed { code: &'static str, periods: Vec<serde_json::Value> },
+
+    #[error("{body}")]
+    Details { status: u16, body: serde_json::Value },
+
     #[error("{message}")]
     Validation { code: String, message: String },
 

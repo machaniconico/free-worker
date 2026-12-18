@@ -44,6 +44,7 @@ export function ConfirmDialog({
       ref={ref}
       className="confirm-dialog"
       aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-message"
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) onCancel();
@@ -53,7 +54,7 @@ export function ConfirmDialog({
       }}
     >
       <h2 id="confirm-dialog-title">{title}</h2>
-      <p>{message}</p>
+      <p id="confirm-dialog-message">{message}</p>
       {details && details.length > 0 && (
         <ul className="confirm-details">
           {details.map((line, i) => (
@@ -61,15 +62,15 @@ export function ConfirmDialog({
           ))}
         </ul>
       )}
-      <div className="actions" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+      <div className="actions">
+        <button type="button" className="btn" disabled={busy} autoFocus={danger} onClick={onCancel}>
           {cancelLabel}
         </button>
         <button
           type="button"
           className={danger ? 'btn danger-solid' : 'btn primary'}
           disabled={busy}
-          autoFocus
+          autoFocus={!danger}
           onClick={onConfirm}
         >
           {busy ? '処理中…' : confirmLabel}

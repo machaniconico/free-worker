@@ -213,6 +213,7 @@ pub fn delete_customer(conn: &mut Connection, id: i64, actor: &str) -> CoreResul
         consents,
     };
     let tx = conn.transaction()?;
+    super::classification_rules::delete_scoped_rules(&tx, Some(id), None, actor)?;
     write_audit::<_, ()>(
         &tx,
         actor,

@@ -475,10 +475,58 @@ fn validate_details(
     Ok(())
 }
 
+/// 固定資産の日付(取得・供用・除却)が影響する締め期間を返す。
+/// 償却は取得/供用年以降の各年の年末(除却年は除却日)に計上されるため、最も早い年以降で
+/// 締め行のある年すべてと、締め行のある各年の 12 月を対象にする。除却月などは日付側で判定される。
+pub(super) fn affected_periods(conn: &Connection, dates: &[&str]) -> CoreResult<(Vec<String>, Vec<i32>)> {
+    let Some(start) = dates.iter().filter_map(|d| d.get(..4)?.parse::<i32>().ok()).min() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut months = Vec::new();
+    let mut years = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT period_kind, period_key FROM period_closures
+         WHERE period_key >= ?1 AND (period_kind = 'year' OR substr(period_key, 6) = '12')",
+    )?;
+    let rows = stmt.query_map([format!("{start:04}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (kind, key) = row?;
+        if kind == "year" {
+            years.extend(key.parse::<i32>().ok());
+        } else {
+            months.push(key);
+        }
+    }
+    Ok((months, years))
+}
+
+fn guard_asset(
+    conn: &Connection,
+    actor: &str,
+    id: Option<i64>,
+    old: Option<&AssetDetails>,
+    new: Option<&AssetDetails>,
+) -> CoreResult<()> {
+    use super::period_guard::{assert_writable, Touch};
+    let linked = super::expenses::linked_expense_dates(
+        conn, old.and_then(|a| a.expense_id), new.and_then(|a| a.expense_id),
+    )?;
+    // 取得日・供用日・除却日(旧・新)はいずれも仕訳と償却額に効く。
+    let mut dates: Vec<&str> = old.into_iter().chain(new)
+        .flat_map(|a| [Some(a.acquisition_date.as_str()), Some(a.in_service_date.as_str()), a.disposed_date.as_deref()])
+        .flatten()
+        .collect();
+    let (months, years) = affected_periods(conn, &dates)?;
+    dates.extend(months.iter().map(String::as_str));
+    dates.extend(linked.iter().map(String::as_str));
+    assert_writable(conn, actor, Touch { entity: ENTITY, entity_id: id, dates: &dates, years: &years })
+}
+
 pub fn create(conn: &mut Connection, input: AssetPatch, actor: &str) -> CoreResult<FixedAsset> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let row = input.resolve(None)?;
     validate_details(&tx, &row, None)?;
+    guard_asset(&tx, actor, None, None, Some(&row))?;
     tx.execute(
         "INSERT INTO fixed_assets
          (asset_code, name, category, asset_kind, acquisition_date, in_service_date, cost_tax_included,
@@ -518,6 +566,7 @@ pub fn update(
     };
     let row = input.resolve(Some(&before.details))?;
     validate_details(&tx, &row, Some(&before))?;
+    guard_asset(&tx, actor, Some(id), Some(&before.details), Some(&row))?;
     backup_deleted_row(&tx, actor, ENTITY, id, &before)?;
     tx.execute(
         "UPDATE fixed_assets SET asset_code = ?1, name = ?2, category = ?3, asset_kind = ?4,
@@ -550,6 +599,7 @@ pub fn delete(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<bool> {
     let Some(before) = get(&tx, id)? else {
         return Ok(false);
     };
+    guard_asset(&tx, actor, Some(id), Some(&before.details), None)?;
     backup_deleted_row(&tx, actor, ENTITY, id, &before)?;
     write_audit::<_, ()>(
         &tx,

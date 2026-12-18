@@ -157,6 +157,11 @@ impl ApiResponse {
 
     pub fn from_error(err: CoreError) -> Self {
         match err {
+            CoreError::Details { status, body } => Self::json(status, body),
+            CoreError::PeriodClosed { code, periods } => Self::json(409, json!({
+                "error":code, "message":"締め済みの期間です", "periods":periods,
+                "overrideRequired":code=="period_soft_closed"
+            })),
             CoreError::Validation { code, message } => Self::err(400, &code, Some(message)),
             CoreError::NotFound(msg) => Self::err(404, "not_found", Some(msg)),
             CoreError::Conflict { code, message } => Self::err(409, &code, Some(message)),
@@ -190,9 +195,20 @@ pub fn dispatch(
         return ApiResponse::err(404, "not_found", None);
     }
 
-    let body_val = body.unwrap_or(Value::Null);
+    let mut body_val = body.unwrap_or(Value::Null);
+    use crate::services::{bank_reconciliation, export_batches, period_guard};
+    let _scope = match period_guard::extract(&mut body_val) {
+        Ok(value) => period_guard::scope(value),
+        Err(e) => return ApiResponse::from_error(e),
+    };
 
     match (method.as_str(), &segments[1..]) {
+        (m, ["closing", "periods", rest @ ..]) =>
+            period_guard::route(conn, ctx, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
+        (m, ["bank", rest @ ..]) =>
+            bank_reconciliation::route(conn, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
+        (m, ["accounting-export", rest @ ..]) if !rest.is_empty() =>
+            export_batches::route(conn, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
         (method, ["imports", rest @ ..]) => dispatch_imports(conn, ctx, method, rest, body_val, &query),
         // ---- Health & App Info ----
         ("GET", ["health"]) => {
@@ -551,6 +567,7 @@ pub fn dispatch(
             };
             match import_orders_csv(conn, csv_text, ACTOR) {
                 Ok(res) => ApiResponse::ok(res),
+                Err(e @ CoreError::PeriodClosed { .. }) => ApiResponse::from_error(e),
                 Err(e) => ApiResponse::err(400, "invalid_csv", Some(e.to_string())),
             }
         }
@@ -796,6 +813,7 @@ pub fn dispatch(
             };
             match import_expenses_csv(conn, csv_text, ACTOR) {
                 Ok(res) => ApiResponse::ok(res),
+                Err(e @ CoreError::PeriodClosed { .. }) => ApiResponse::from_error(e),
                 Err(e) => ApiResponse::err(400, "invalid_csv", Some(e.to_string())),
             }
         }

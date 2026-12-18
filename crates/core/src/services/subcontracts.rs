@@ -678,6 +678,23 @@ pub fn get_order(conn: &Connection, id: i64) -> CoreResult<Option<Subcontract>> 
     Ok(order_rows(conn, Some(id))?.pop())
 }
 
+fn guard_order(
+    conn: &Connection,
+    actor: &str,
+    id: Option<i64>,
+    old: Option<&Subcontract>,
+    new: Option<&Subcontract>,
+) -> CoreResult<()> {
+    let linked = super::expenses::linked_expense_dates(
+        conn, old.and_then(|o| o.expense_id), new.and_then(|o| o.expense_id),
+    )?;
+    let dates: Vec<_> = old.into_iter().chain(new)
+        .filter_map(|o| o.paid_on.as_deref())
+        .chain(linked.iter().map(String::as_str))
+        .collect();
+    super::period_guard::dates(conn, actor, ORDERS, id, &dates)
+}
+
 pub fn save_order(
     conn: &mut Connection,
     id: Option<i64>,
@@ -695,6 +712,7 @@ pub fn save_order(
             ..Subcontract::default()
         })
         .apply(p)?;
+    guard_order(&tx, actor, id, old.as_ref(), Some(&o))?;
     let vendor = get_vendor(&tx, o.vendor_id)?
         .ok_or_else(|| CoreError::validation("外注先を選択してください"))?;
     let same_vendor = old.as_ref().filter(|old| old.vendor_id == vendor.id);
@@ -828,6 +846,7 @@ pub fn delete_order(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<b
             "発行済みの外注書類があるため削除できません",
         ));
     }
+    guard_order(&tx, actor, Some(id), Some(&old), None)?;
     backup_deleted_row(&tx, actor, ORDERS, id, &old)?;
     write_audit::<_, ()>(
         &tx,

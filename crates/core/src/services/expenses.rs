@@ -266,6 +266,7 @@ pub(crate) fn create_expense_in_tx(
     let purpose = nullable_text(input.purpose.as_deref());
     let ratio = default_ratio(conn, &category)?;
     let tax = expense_tax_values(patch, None, ratio, input.amount_tax_included)?;
+    super::period_guard::dates(conn, actor, ENTITY, None, &[&spent_at])?;
 
     conn.execute(
         "INSERT INTO expenses
@@ -357,6 +358,74 @@ pub fn update_expense_with_tax(
     Ok(updated)
 }
 
+pub(super) fn linked_expense_dates(
+    conn: &Connection,
+    old: Option<i64>,
+    new: Option<i64>,
+) -> CoreResult<Vec<String>> {
+    if old.is_none() && new.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT spent_at FROM expenses WHERE id IN (?1, ?2)")?;
+    let rows = stmt.query_map(params![old, new], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// 経費と紐づく固定資産・外注支払・給与支払の期間を集める(紐付け先の帳簿にも効くため)。
+fn linked_periods(conn: &Connection, id: i64, dates: &mut Vec<String>, years: &mut Vec<i32>) -> CoreResult<()> {
+    let mut stmt = conn.prepare(
+        "SELECT acquisition_date, in_service_date, disposed_date FROM fixed_assets WHERE expense_id = ?1",
+    )?;
+    let assets = stmt
+        .query_map([id], |r| Ok([r.get::<_, Option<String>>(0)?, r.get(1)?, r.get(2)?]))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for asset in assets {
+        let asset: Vec<String> = asset.into_iter().flatten().collect();
+        let (months, closed_years) =
+            super::fixed_assets::affected_periods(conn, &asset.iter().map(String::as_str).collect::<Vec<_>>())?;
+        dates.extend(asset.into_iter().chain(months));
+        years.extend(closed_years);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT paid_on FROM subcontractor_orders WHERE expense_id = ?1 AND paid_on IS NOT NULL",
+    )?;
+    for day in stmt.query_map([id], |r| r.get(0))? {
+        dates.push(day?);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT paid_on FROM payment_records WHERE fee_expense_id = ?1",
+    )?;
+    for day in stmt.query_map([id], |r| r.get(0))? {
+        dates.push(day?);
+    }
+    let mut stmt = conn.prepare("SELECT paid_on, fiscal_year FROM payroll_payments WHERE expense_id = ?1")?;
+    for row in stmt.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)?)))? {
+        let (day, year) = row?;
+        dates.push(day);
+        years.push(year);
+    }
+    Ok(())
+}
+
+fn guard_expenses(conn: &Connection, actor: &str, id: Option<i64>, items: &[(i64, &[&str])]) -> CoreResult<()> {
+    let mut linked = Vec::new();
+    let mut years = Vec::new();
+    for (expense, _) in items {
+        linked_periods(conn, *expense, &mut linked, &mut years)?;
+    }
+    let mut touched: Vec<&str> = items.iter().flat_map(|(_, d)| d.iter().copied()).collect();
+    touched.extend(linked.iter().map(String::as_str));
+    super::period_guard::assert_writable(
+        conn,
+        actor,
+        super::period_guard::Touch { entity: ENTITY, entity_id: id, dates: &touched, years: &years },
+    )
+}
+
+fn guard_expense(conn: &Connection, actor: &str, id: i64, dates: &[&str]) -> CoreResult<()> {
+    guard_expenses(conn, actor, Some(id), &[(id, dates)])
+}
+
 pub(crate) fn update_expense_in_tx(
     conn: &Connection,
     id: i64,
@@ -414,6 +483,14 @@ pub(crate) fn update_expense_in_tx(
         None => before.attachment_id,
     };
 
+    if spent_at != before.spent_at || vendor != before.vendor || category != before.category
+        || amount != before.amount_tax_included || tax_amount != before.tax_amount
+        || payment_method != before.payment_method || purpose != before.purpose
+        || tax.invoice_status != before.invoice_status || tax.supplier_invoice_no != before.supplier_invoice_no
+        || tax.tax_rate_bps != before.tax_rate_bps || tax.business_use_ratio_bps != before.business_use_ratio_bps
+    {
+        guard_expense(conn, actor, id, &[&before.spent_at, &spent_at])?;
+    }
     conn.execute(
         "UPDATE expenses SET
            spent_at = ?1, vendor = ?2, category = ?3, amount_tax_included = ?4,
@@ -466,6 +543,7 @@ pub(crate) fn delete_expense_in_tx(conn: &Connection, id: i64, actor: &str) -> C
     if fee_link_exists(conn, id)? {
         return Err(linked_fee_error());
     }
+    guard_expense(conn, actor, id, &[&before.spent_at])?;
     backup_deleted_row(conn, actor, ENTITY, id, &before)?;
     write_audit::<_, ()>(
         conn,
@@ -749,6 +827,10 @@ pub fn bulk_category(
         }
         changes.push(before);
     }
+    // 全件まとめて 1 回判定する。紐づく固定資産・外注・給与の期間も各経費ごとに含める。
+    let days: Vec<[&str; 1]> = changes.iter().map(|r| [r.spent_at.as_str()]).collect();
+    guard_expenses(&tx, actor, None,
+        &changes.iter().zip(&days).map(|(r, d)| (r.id, &d[..])).collect::<Vec<_>>())?;
     for before in &changes {
         backup_deleted_row(&tx, actor, ENTITY, before.id, before)?;
         let mut after = before.clone();

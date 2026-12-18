@@ -691,6 +691,15 @@ pub fn save_payment(
     };
     let supplied_net = patch.get("netPay").is_some();
     let mut data: Payment = patch_data(old.as_ref(), patch)?;
+    // 紐づく経費(旧・新)の計上日も帳簿に効くため判定に含める。
+    let linked = super::expenses::linked_expense_dates(
+        &tx, old.as_ref().and_then(|r| r.data.expense_id), data.expense_id,
+    )?;
+    let mut touched = vec![
+        old.as_ref().map(|r| r.data.paid_on.as_str()).unwrap_or_default(), data.paid_on.as_str(),
+    ];
+    touched.extend(linked.iter().map(String::as_str));
+    super::period_guard::dates(&tx, actor, PAYMENTS, id, &touched)?;
     if !supplied_net {
         data.net_pay = None;
     }
@@ -849,6 +858,10 @@ pub fn delete_payment(conn: &mut Connection, id: i64, actor: &str) -> CoreResult
     let Some(record) = payment_rows(&tx, Some(id), None)?.pop() else {
         return Ok(false);
     };
+    let linked = super::expenses::linked_expense_dates(&tx, record.data.expense_id, None)?;
+    let mut touched = vec![record.data.paid_on.as_str()];
+    touched.extend(linked.iter().map(String::as_str));
+    super::period_guard::dates(&tx, actor, PAYMENTS, Some(id), &touched)?;
     delete_audit(&tx, actor, PAYMENTS, &record)?;
     tx.execute("DELETE FROM payroll_payments WHERE id=?1", [id])?;
     tx.commit()?;

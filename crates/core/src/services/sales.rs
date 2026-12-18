@@ -179,7 +179,7 @@ pub fn create_order(
     input: CreateOrderInput,
     actor: &str,
 ) -> CoreResult<Order> {
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let created = create_order_in_tx(&tx, input, actor)?;
     receivables::initial_state(&tx, &created, actor)?;
     tx.commit()?;
@@ -193,6 +193,7 @@ pub(crate) fn create_order_in_tx(
 ) -> CoreResult<Order> {
     let order_no = require_text(Some(&input.order_no), "orderNo")?;
     let ordered_at = require_text(Some(&input.ordered_at), "orderedAt")?;
+    super::period_guard::dates(conn, actor, ORDER_ENTITY, None, &[&ordered_at])?;
     let channel = require_text(Some(&input.channel), "channel")?;
     let subtotal = require_non_negative_int(input.subtotal_tax_included, "subtotalTaxIncluded")?;
     let tax_amount = match input.tax_amount {
@@ -324,7 +325,7 @@ pub fn update_order(
     input: UpdateOrderInput,
     actor: &str,
 ) -> CoreResult<Option<Order>> {
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let updated = update_order_in_tx(&tx, id, input, actor)?;
     tx.commit()?;
     Ok(updated)
@@ -339,7 +340,21 @@ fn update_order_in_tx(
     let Some(before) = get_order(conn, id)? else {
         return Ok(None);
     };
-    receivables::change(conn, id, &input, actor)?;
+    let has_event = input.payment_status.is_some() || input.refund_status.is_some()
+        || input.claim_reduction.is_some() || input.cash_refund.is_some();
+    // 導出状態が同じでもイベントが追加され得る。日付はガードと書込で共有する。
+    let effective = has_event
+        .then(|| receivables::resolve_as_of(input.effective_on.as_deref()).map(|d| d.to_string()))
+        .transpose()?;
+    let event_input = UpdateOrderInput {
+        effective_on: effective.clone(),
+        claim_reduction: input.claim_reduction,
+        cash_refund: input.cash_refund,
+        payment_status: input.payment_status.clone(),
+        refund_status: input.refund_status.clone(),
+        ..Default::default()
+    };
+    let mut touched: Vec<&str> = effective.as_deref().into_iter().collect();
     let order_no = match input.order_no {
         Some(v) => require_text(Some(&v), "orderNo")?,
         None => before.order_no.clone(),
@@ -383,6 +398,33 @@ fn update_order_in_tx(
         None => before.refund_status.clone(),
     };
 
+    let items = input.items.map(normalize_items).transpose()?;
+    let invoice = input.invoice.map(normalize_invoice).transpose()?;
+    let items_changed = items.as_ref().is_some_and(|items| {
+        items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included))
+            .ne(before.items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included)))
+    });
+    let invoice_changed = invoice.as_ref().is_some_and(|inv| match (inv, &before.invoice) {
+        (Some(a), Some(b)) => a.invoice_no != b.invoice_no || a.issued_at != b.issued_at
+            || a.buyer_name != b.buyer_name || a.qualified_invoice_flag != b.qualified_invoice_flag
+            || a.tax_rate_summary != b.tax_rate_summary || a.attachment_id != b.attachment_id,
+        (None, None) => false,
+        _ => true,
+    });
+    if order_no != before.order_no || customer_id != before.customer_id
+        || ordered_at != before.ordered_at || channel != before.channel
+        || subtotal != before.subtotal_tax_included || tax_amount != before.tax_amount
+        || withholding_tax != before.withholding_tax || items_changed || invoice_changed
+    {
+        touched.extend([before.ordered_at.as_str(), ordered_at.as_str()]);
+    } else if !has_event && delivery_status == before.delivery_status {
+        // 実質変更なし(CSV 再取込の同値行など)はイベントも監査も書かずに素通りする。
+        return Ok(Some(before));
+    }
+    // 状態イベントは適用日のみ、それ以外の列変更は旧・新受注日で、1 回にまとめて判定する。
+    super::period_guard::dates(conn, actor, ORDER_ENTITY, Some(id), &touched)?;
+    receivables::change(conn, id, &event_input, actor)?;
+
     conn.execute(
         "UPDATE orders SET
            order_no = ?1, customer_id = ?2, ordered_at = ?3, channel = ?4,
@@ -409,13 +451,11 @@ fn update_order_in_tx(
     }
     receivables::validate_history(conn, id)?;
     receivables::sync_status(conn, id, actor)?;
-    if let Some(items) = input.items {
-        let normalized = normalize_items(items)?;
-        replace_items(conn, id, &normalized)?;
+    if let Some(items) = items.filter(|_| items_changed) {
+        replace_items(conn, id, &items)?;
     }
-    if let Some(inv_opt) = input.invoice {
-        let normalized = normalize_invoice(inv_opt)?;
-        replace_invoice(conn, id, normalized.as_ref())?;
+    if let Some(invoice) = invoice.filter(|_| invoice_changed) {
+        replace_invoice(conn, id, invoice.as_ref())?;
     }
 
     let after = get_order(conn, id)?
@@ -443,6 +483,15 @@ pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreR
     let Some(before) = get_order(tx, id)? else {
         return Ok(false);
     };
+    if super::bank_reconciliation::linked(tx, Some(id), None)? {
+        return Err(CoreError::conflict("order_has_reconciled_payment", "銀行消込から取り消してください"));
+    }
+    let mut days = tx.prepare("SELECT paid_on FROM payment_records WHERE order_id=?1
+        UNION SELECT effective_on FROM order_receivable_events WHERE order_id=?1")?
+        .query_map([id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    days.push(before.ordered_at.clone());
+    super::period_guard::dates(tx, actor, ORDER_ENTITY, Some(id),
+        &days.iter().map(String::as_str).collect::<Vec<_>>())?;
     backup_deleted_row(tx, actor, ORDER_ENTITY, id, &before)?;
     write_audit::<_, ()>(
         tx,
@@ -598,7 +647,7 @@ pub fn import_orders_csv(
         created: 0,
         updated: 0,
     };
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for row in &rows {
         let input = order_input_from_csv(row)?;
         if let Some(existing) = get_order_by_no(&tx, &input.order_no)? {
@@ -613,9 +662,10 @@ pub fn import_orders_csv(
                     subtotal_tax_included: Some(input.subtotal_tax_included),
                     tax_amount: Some(input.tax_amount),
                     withholding_tax: Some(input.withholding_tax),
-                    payment_status: input.payment_status,
-                    delivery_status: input.delivery_status,
-                    refund_status: input.refund_status,
+                    // CSV は状態列を常に渡すため、既存と同値の状態はイベントを追記しない。
+                    payment_status: input.payment_status.filter(|s| *s != existing.payment_status),
+                    delivery_status: input.delivery_status.filter(|s| *s != existing.delivery_status),
+                    refund_status: input.refund_status.filter(|s| *s != existing.refund_status),
                     items: input.items,
                     invoice: Some(input.invoice),
                     ..Default::default()

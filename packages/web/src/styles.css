@@ -756,6 +756,7 @@ dialog::backdrop {
 }
 .confirm-dialog h2 { margin: 0 0 var(--sp-2); }
 .confirm-dialog p { margin: 0 0 var(--sp-3); color: var(--muted); font-size: var(--fs-3); }
+.confirm-dialog .actions { justify-content: flex-end; }
 .confirm-details {
   margin: 0 0 var(--sp-4);
   padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-5);
@@ -1048,3 +1049,103 @@ dialog::backdrop {
 .ledger-table tr[aria-selected=true] { background: var(--panel-2); }
 .ledger-table .actions { gap: 4px; }
 .ledger-table input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
+
+/* ── Wave 11: 銀行消込・締め・差分出力・申告準備パック v2(案A「帳面」: 罫線と桁揃え、朱は要対応のみ) ── */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.ws-tabs-extra { margin-top: calc(var(--sp-4) * -1); }
+.ws-tabs-extra .ws-tab { font-style: normal; }
+
+.bank-tabs { margin: var(--sp-4) 0 var(--sp-2); }
+.bank-fieldset { margin: 0 0 var(--sp-3); padding: 0; border: 0; min-width: 0; }
+.hint-flush { margin-left: 0; }
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 var(--sp-3);
+  font-size: var(--fs-2);
+}
+.check-row input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent); }
+.num-positive { font-weight: 600; }
+
+.notice {
+  margin: var(--sp-3) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--rule);
+  background: var(--panel-2);
+  font-size: var(--fs-2);
+}
+.notice p { margin: var(--sp-1) 0; }
+.notice-info { border-left-color: var(--accent); background: var(--accent-bg); }
+.notice-warn { border-left-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
+
+.candidates-card { border-top-color: var(--accent); }
+.candidate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
+.candidate {
+  padding: var(--sp-3) 0 var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.candidate:last-child { border-bottom: 0; }
+.candidate-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.candidate-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  list-style: none;
+  margin: 0 0 var(--sp-2);
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--fs-2);
+}
+.candidate-reasons li::before { content: '・'; }
+.line-list { list-style: none; margin: 0; padding: 0; font-size: var(--fs-2); }
+
+.override-prompt { border-top-color: var(--danger); }
+.override-periods { list-style: none; margin: 0 0 var(--sp-3); padding: 0; }
+.closing-form { border-top-color: var(--accent); }
+.closing-table td:first-child { white-space: nowrap; }
+.closing-table tbody tr:first-child td { font-weight: 700; border-bottom: 1px solid var(--rule); }
+
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-5);
+  list-style: none;
+  margin: var(--sp-3) 0;
+  padding: 0;
+}
+.diff-summary li { display: flex; align-items: center; gap: var(--sp-2); }
+
+.pack-v2 { margin-top: var(--sp-5); }
+.pack-badges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0 0 var(--sp-3);
+  padding: 0;
+}
+.pack-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-2);
+  text-decoration: none;
+}
+.pack-badge:hover { border-color: var(--accent-border); text-decoration: none; }

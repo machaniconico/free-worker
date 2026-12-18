@@ -319,6 +319,7 @@ fn append(
     )
 }
 
+// baseline と sync_status は内部正規化のためガード対象外。period_guard::assert_writable の判定は呼出元で行う。
 // Preserve undated state before an edit can change the legacy paid inference.
 pub(super) fn baseline(conn: &Connection, r: &Receivable, actor: &str) -> CoreResult<()> {
     let id = r.id;

@@ -5,7 +5,7 @@ import { App } from './App.js';
 import { createAppRouter } from './components/LegacyRedirect.js';
 import { isTauriDesktop } from './api.js';
 import { initTheme } from './lib/theme.js';
-import { buildChildRoutes, type CanonicalPath, type PrintPath } from './lib/workspaces.js';
+import { buildChildRoutes, buildExtraRoutes, type CanonicalPath, type ExtraPath, type PrintPath } from './lib/workspaces.js';
 import { HomePage } from './pages/HomePage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
@@ -32,6 +32,7 @@ import { AttachmentsPage } from './pages/AttachmentsPage.js';
 import { FixedAssetsPage } from './pages/FixedAssetsPage.js';
 import { SubcontractorsPage } from './pages/SubcontractorsPage.js';
 import { AccountingExportPage } from './pages/AccountingExportPage.js';
+import { BankReconciliationPage } from './pages/BankReconciliationPage.js';
 import { PurchaseOrderPrintPage } from './pages/PurchaseOrderPrintPage.js';
 import './styles.css';
 
@@ -60,6 +61,10 @@ const PAGES: Record<CanonicalPath, ReactNode> = {
   '/work/system/settings': <SettingsPage />,
 };
 
+const EXTRA_PAGES: Record<ExtraPath, ReactNode> = {
+  '/work/sales/reconciliation': <BankReconciliationPage />,
+};
+
 const PRINT_PAGES: Record<PrintPath, ReactNode> = {
   'invoice/:orderId': <InvoicePrintPage />,
   'receipt/:orderId': <ReceiptPrintPage />,
@@ -71,7 +76,7 @@ const PRINT_PAGES: Record<PrintPath, ReactNode> = {
 const router = createAppRouter(
   (legacyLoader) =>
     createBrowserRouter([
-      { path: '/', element: <App />, children: buildChildRoutes(PAGES, PRINT_PAGES, legacyLoader) },
+      { path: '/', element: <App />, children: [...buildChildRoutes(PAGES, PRINT_PAGES, legacyLoader), ...buildExtraRoutes(EXTRA_PAGES)] },
     ]),
   window,
 );
