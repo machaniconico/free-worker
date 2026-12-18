@@ -107,7 +107,7 @@ export function ProductsPage() {
       <p className="lead">販売商品の登録と掲載前チェックを管理します。</p>
 
       {error && <p className="error">{error}</p>}
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
 
       {products.length > 0 && (
         <section className="card">
@@ -129,24 +129,24 @@ export function ProductsPage() {
                 const ws = p.id ? (warnings[p.id] ?? []) : [];
                 return (
                   <tr key={p.id}>
-                    <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.sku}</td>
+                    <td className="u-font-family-monospace u-fs-13">{p.sku}</td>
                     <td>{p.title}</td>
                     <td>{PRODUCT_TYPES.find((t) => t.value === p.productType)?.label ?? p.productType}</td>
                     <td>{p.priceTaxIncluded.toLocaleString('ja-JP')}円</td>
                     <td><span className="badge badge-default">{p.status ?? '—'}</span></td>
                     <td>
                       {ws.length > 0 ? (
-                        <span title={ws.map((w) => w.message).join('\n')} style={{ cursor: 'help', color: 'var(--danger)' }}>
+                        <span title={ws.map((w) => w.message).join('\n')} className="u-cursor-help u-color-danger">
                           ⚠️ {ws.length}件
                         </span>
                       ) : (
-                        <span style={{ color: 'var(--accent-2)' }}>✓</span>
+                        <span className="u-color-accent-2">✓</span>
                       )}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div className="u-d-flex u-gap-6">
                         <button className="btn" onClick={() => startEdit(p)}>編集</button>
-                        {p.id && <button className="btn" style={{ color: 'var(--danger)' }} onClick={() => void del(p.id!)}>削除</button>}
+                        {p.id && <button className="btn u-color-danger" onClick={() => void del(p.id!)}>削除</button>}
                       </div>
                     </td>
                   </tr>
@@ -165,12 +165,12 @@ export function ProductsPage() {
             const ws = p.id ? (warnings[p.id] ?? []) : [];
             if (ws.length === 0) return null;
             return (
-              <div key={p.id} style={{ marginBottom: 12 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>{p.title}</div>
+              <div key={p.id} className="u-mb-12">
+                <div className="u-fw-600 u-mb-4">{p.title}</div>
                 {ws.map((w, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 8, fontSize: 13, padding: '4px 0', borderBottom: '1px dashed var(--border)' }}>
-                    <span style={{ color: 'var(--danger)' }}>⚠️</span>
-                    <span style={{ color: 'var(--muted)', width: 100 }}>{w.field}</span>
+                  <div key={i} className="u-d-flex u-gap-8 u-fs-13 u-padding-4-0 u-rule-dashed">
+                    <span className="u-color-danger">⚠️</span>
+                    <span className="u-color-muted u-width-100">{w.field}</span>
                     <span>{w.message}</span>
                   </div>
                 ))}
@@ -216,7 +216,7 @@ export function ProductsPage() {
           <input type="text" value={form.refundPolicy ?? ''} onChange={(e) => setForm({ ...form, refundPolicy: e.target.value })} />
         </label>
 
-        <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="u-mt-12 u-d-flex u-gap-8 u-align-items-center">
           <button className="btn primary" onClick={() => void save()}>{editId ? '更新' : '登録'}</button>
           {editId && <button className="btn" onClick={() => { setForm(EMPTY); setEditId(null); }}>キャンセル</button>}
           {saved && <span className="saved">保存しました</span>}

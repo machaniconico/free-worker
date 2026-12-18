@@ -2,6 +2,7 @@ pub mod accounting_export;
 pub mod agenda;
 pub mod apportionment;
 pub mod ar_aging;
+pub mod ar_followups;
 pub mod attachment_inbox;
 pub mod attachments;
 pub mod backup;
@@ -15,6 +16,7 @@ pub mod documents;
 pub mod expenses;
 pub mod export_batches;
 pub mod fixed_assets;
+pub mod fixed_costs;
 pub(crate) mod form_drafts;
 pub(crate) mod idempotency;
 pub mod inbox_extract;
@@ -22,6 +24,7 @@ pub mod invoice_tax_sim;
 pub mod invoice_view;
 pub mod ledger_list;
 pub mod legal_generator;
+pub mod metrics;
 pub mod obligations;
 pub mod payments;
 pub mod pending_deletions;
@@ -128,6 +131,25 @@ mod records {
     }
     pub fn input<T: serde::de::DeserializeOwned>(v: Value) -> CoreResult<T> {
         serde_json::from_value(v).map_err(|e| CoreError::validation(e.to_string()))
+    }
+
+    pub fn merged_input<T: serde::de::DeserializeOwned>(
+        old: Option<&Value>, patch: Value,
+    ) -> CoreResult<T> {
+        let mut row = old.and_then(Value::as_object).cloned().unwrap_or_default();
+        for key in ["id", "createdAt", "updatedAt"] {
+            row.remove(key);
+        }
+        let Value::Object(changes) = patch else { return Err(invalid("invalid_payload")); };
+        row.extend(changes);
+        input(Value::Object(row))
+    }
+
+    pub fn check_note(note: Option<&str>) -> CoreResult<()> {
+        if note.is_some_and(|s| s.chars().count() > 1000) {
+            return Err(invalid("note_too_long"));
+        }
+        Ok(())
     }
 
     pub fn void_reason(body: Value) -> CoreResult<String> {

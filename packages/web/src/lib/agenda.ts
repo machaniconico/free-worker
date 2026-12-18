@@ -59,6 +59,10 @@ export function alertTargetLink({ kind, ref, dueDate }: AgendaAlert): string | n
   const record = (path: string, type: string, key: string) =>
     link(path, id && (r.type == null || r.type === type) ? { [key]: id } : undefined);
   switch (kind) {
+    case 'ar_followup_due': {
+      const orderId = validId(r.orderId);
+      return link('/dashboard', orderId ? { orderId } : undefined);
+    }
     case 'recurring_billing': {
       const billingId = validId(r.recurringBillingId);
       return link('/recurring', billingId ? { recurringBillingId: billingId } : undefined);

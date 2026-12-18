@@ -97,14 +97,14 @@ export function ProfilePage() {
       <h1>事業プロフィール</h1>
       <p className="lead">屋号・税務情報など事業の基本情報を管理します。</p>
 
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
       {error && <p className="error">{error}</p>}
 
       {profiles.length > 0 && (
         <section className="card">
           <h2>登録済みプロフィール</h2>
           {profiles.map((p, i) => (
-            <div key={p.id ?? i} style={{ borderBottom: '1px dashed var(--border)', paddingBottom: 12, marginBottom: 12 }}>
+            <div key={p.id ?? i} className="u-rule-dashed u-padding-bottom-12 u-mb-12">
               <ul className="kv">
                 <li><span>屋号</span><b>{p.tradeName}</b></li>
                 {p.businessStartDate && <li><span>開業日</span><b>{p.businessStartDate}</b></li>}
@@ -116,9 +116,9 @@ export function ProfilePage() {
                   {p.invoiceRegisteredOn && <li><span>インボイス登録日</span><b>{p.invoiceRegisteredOn}</b></li>}
                 </>}
               </ul>
-              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+              <div className="u-mt-8 u-d-flex u-gap-8">
                 <button className="btn" onClick={() => startEdit(p)}>編集</button>
-                {p.id && <button className="btn" style={{ color: 'var(--danger)' }} onClick={() => void del(p.id!)}>削除</button>}
+                {p.id && <button className="btn u-color-danger" onClick={() => void del(p.id!)}>削除</button>}
               </div>
             </div>
           ))}
@@ -194,7 +194,7 @@ export function ProfilePage() {
           </label>
         </>}
 
-        <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="u-mt-12 u-d-flex u-gap-8 u-align-items-center">
           <button className="btn primary" onClick={() => void save()}>{editId ? '更新' : '登録'}</button>
           {editId && (
             <button className="btn" onClick={() => { setForm(EMPTY); setEditId(null); }}>キャンセル</button>

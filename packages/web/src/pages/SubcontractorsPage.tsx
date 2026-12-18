@@ -1,3 +1,4 @@
+import { Drawer } from "../components/Drawer.js";
 import { missingTarget, useAgendaRow, focusTarget } from '../lib/agenda.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -195,6 +196,14 @@ export function SubcontractorsPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [editVendor, setEditVendor] = useState<Vendor | null>();
   const [editOrder, setEditOrder] = useState<Order | null>();
+  const [proposal, setProposal] = useState<Proposal>();
+  const [notice, setNotice] = useState("");
+  async function previewExpense(id: number) {
+    setBusy(true); setError(""); setNotice("");
+    try { setProposal(await api.get<Proposal>(ORDERS + "/" + id + "/expense-proposal")); }
+    catch (e) { setError(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -230,6 +239,12 @@ export function SubcontractorsPage() {
   if (!isTauriDesktop()) return <section><h1>外注管理</h1><p>デスクトップアプリで利用できます。</p></section>;
   return <div>
     <h1>外注管理</h1>
+    {notice && <p role="status">{notice}</p>}
+    {proposal && <ExpenseProposal proposal={proposal} close={() => setProposal(undefined)} done={message => {
+      setProposal(undefined); setEditOrder(undefined); setNotice(message);
+      setBusy(true);
+      void refresh().catch(e => setError(errorMessage(e))).finally(() => setBusy(false));
+    }} />}
     {(missing || vendorTarget.missing) && <p role="status">{missingTarget}</p>}
     <nav className="actions" aria-label="外注管理">
       <button className={tab === 'orders' ? 'btn primary' : 'btn'} aria-pressed={tab === 'orders'} disabled={busy} onClick={() => setTab('orders')}>発注</button>{' '}
@@ -253,16 +268,18 @@ export function SubcontractorsPage() {
       </p> : <OrderForm key={editOrder?.id ?? 'new'} order={editOrder} vendors={vendors} busy={busy}
         save={(body) => void run(() => editOrder ? api.put(ORDERS + '/' + editOrder.id, body) : api.post(ORDERS, body), () => setEditOrder(undefined))}
         cancel={() => setEditOrder(undefined)} />}
-      <section className="card" style={{ overflowX: 'auto' }}>
+      <section className="card u-overflow-x-auto">
         <h2>発注一覧</h2>
         {orders.length === 0 ? <p>発注はまだありません。</p> : <table className="data-table">
           <thead><tr><th>外注先・委託内容</th><th>支払期日</th><th>差引支払額</th><th>状態</th><th>操作</th></tr></thead>
           <tbody>{orders.map((order) => <tr key={order.id} id={'orderId-' + order.id} tabIndex={-1}>
             <td><strong>{order.title}</strong><br /><small>{order.orderNo} / {order.vendorName}</small>
               {order.warnings.map((warning) => <div key={warning} className="muted">{TERM_WARNINGS[warning] ?? warning}{order.deadlineIsEstimated && warning === 'payment_due_exceeds_60_days' ? '（受領予定日で試算）' : ''}</div>)}</td>
-            <td style={{ whiteSpace: "nowrap" }}>{order.dueDate}</td><td style={{ whiteSpace: "nowrap" }}>{yen(order.netPayable)}</td><td style={{ whiteSpace: "nowrap" }}>{STATUSES[order.status] ?? order.status}</td>
+            <td className="u-white-space-nowrap">{order.dueDate}</td><td className="u-white-space-nowrap">{yen(order.netPayable)}</td><td className="u-white-space-nowrap">{STATUSES[order.status] ?? order.status}</td>
             <td><button className="btn" disabled={busy} onClick={() => setEditOrder(order)}>編集</button>{' '}
               <Link className="btn" to={'/purchase-order/' + order.id}>発注書</Link>{' '}
+              {order.expenseId ? <span>経費計上済み #{order.expenseId}</span> : order.status === "paid" && order.paidOn &&
+                <button className="btn" disabled={busy || editOrder !== undefined} onClick={() => void previewExpense(order.id)}>経費に計上</button>}
               <button className="btn" disabled={busy} onClick={() => setRemoving({ endpoint: ORDERS + '/' + order.id, name: order.title })}>削除</button></td>
           </tr>)}</tbody>
         </table>}
@@ -273,7 +290,7 @@ export function SubcontractorsPage() {
         : <VendorForm key={editVendor?.id ?? 'new'} vendor={editVendor} busy={busy}
           save={(body) => void run(() => editVendor ? api.put(VENDORS + '/' + editVendor.id, body) : api.post(VENDORS, body), () => setEditVendor(undefined))}
           cancel={() => setEditVendor(undefined)} />}
-      <section className="card" style={{ overflowX: 'auto' }}>
+      <section className="card u-overflow-x-auto">
         <h2>外注先一覧</h2>
         {vendors.length === 0 ? <p>外注先はまだありません。</p> : <table className="data-table">
           <thead><tr><th>外注先</th><th>区分</th><th>標準支払日数</th><th>状態</th><th>操作</th></tr></thead>
@@ -358,7 +375,7 @@ function OutgoingReports() {
     catch (err) { setError(errorMessage(err)); }
     finally { setSaving(false); }
   };
-  return <section className="card" style={{ marginTop: 16, overflowX: 'auto' }}>
+  return <section className="card u-mt-16 u-overflow-x-auto">
     <h2>支払調書集計</h2>
     <form onSubmit={view}>
       <div className="form-grid">
@@ -498,7 +515,7 @@ function ReceivedReports() {
     finally { setBusy(false); }
   };
   const pair = (value: ComparedAmounts | null) => value ? yen(value.gross) + ' / ' + yen(value.withholding) : '—';
-  return <section className="card" style={{ marginTop: 16, overflowX: 'auto' }}>
+  return <section className="card u-mt-16 u-overflow-x-auto">
     <h2>受領支払調書突合</h2>
     <form onSubmit={(event) => {
       event.preventDefault(); setError(''); setYear(Number(text(new FormData(event.currentTarget), 'reportYear')));
@@ -530,4 +547,59 @@ function ReceivedReports() {
       </tr>)}</tbody>
     </table>}
   </section>;
+}
+
+interface Proposal {
+  orderId: number; orderNo: string; withholdingTax: number; netPayable: number; previewDigest: string;
+  draft: { vendor: string; spentAt: string; category: string; amountTaxIncluded: number };
+  duplicateCandidates: { expenseId: number; spentAt: string; vendor: string | null; amountTaxIncluded: number; matchedAmount: string }[];
+}
+
+export function expenseResolution(proposal: Proposal, choice: string) {
+  const { previewDigest, duplicateCandidates } = proposal;
+  const common = { previewDigest, confirm: true };
+  if (choice === 'create') {
+    return { ...common, resolution: 'create', acknowledgeDuplicates: duplicateCandidates.length > 0 };
+  }
+  const candidate = duplicateCandidates.find(c => String(c.expenseId) === choice);
+  return candidate ? { ...common, resolution: 'link_existing', expenseId: candidate.expenseId } : null;
+}
+
+export function ExpenseProposal({ proposal, close, done }: {
+  proposal: Proposal; close: () => void; done: (message: string) => void;
+}) {
+  const { draft, duplicateCandidates } = proposal;
+  const [choice, setChoice] = useState(duplicateCandidates.length ? '' : 'create');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit() {
+    const body = expenseResolution(proposal, choice);
+    if (!body || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api.post<{warnings: string[]}>(ORDERS+'/'+proposal.orderId+'/expense-proposal/confirm', body);
+      done(proposal.orderNo + (choice === 'create' ? ' を経費に計上しました。' : ' を既存の経費に紐付けました。')
+        + (result.warnings.includes('linked_amount_is_net') ? '差引支払額の経費です。金額を確認してください。' : ''));
+    } catch (e) { setError(errorMessage(e)+' 提案が更新された場合は閉じて開き直してください。'); setBusy(false); }
+  }
+  return <Drawer open title={'経費に計上　'+proposal.orderNo} onClose={()=>{ if (!busy) close(); }}>
+    <p>{draft.spentAt}　{draft.vendor}　{draft.category}</p>
+    <p>税込総額 <strong>{yen(draft.amountTaxIncluded)}</strong>　源泉税 {yen(proposal.withholdingTax)}　差引支払額 {yen(proposal.netPayable)}</p>
+    {!!duplicateCandidates.length && <>
+      <p role="alert" className="error">重複候補があります。既存の経費を選ぶと、金額や日付は変更せずに紐付けます。</p>
+      <fieldset className="ledger-fields" disabled={busy}>
+        <legend>計上方法</legend>
+        {duplicateCandidates.map(c=><label key={c.expenseId}>
+          <input type="radio" name="expense" checked={choice===String(c.expenseId)} onChange={()=>setChoice(String(c.expenseId))} />
+          #{c.expenseId}　{c.spentAt}　{c.vendor || '取引先未登録'}　{yen(c.amountTaxIncluded)}
+          {c.matchedAmount==='net' && '（源泉税控除後の金額）'}
+        </label>)}
+        <label><input type="radio" name="expense" checked={choice==='create'} onChange={()=>setChoice('create')} />重複候補を確認し、別の経費として新規計上</label>
+      </fieldset>
+    </>}
+    {error && <p role="alert">{error}</p>}
+    <button className="btn primary" disabled={busy || !choice} onClick={()=>void submit()}>
+      {busy ? '処理中…' : !choice ? '計上方法を選択してください' : choice==='create' ? '税込総額で新規計上' : '既存の経費に紐付け'}
+    </button>
+  </Drawer>;
 }

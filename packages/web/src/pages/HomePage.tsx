@@ -19,6 +19,7 @@ interface ExpensesSummary {
 }
 
 const KIND_LABELS: Record<AgendaAlert['kind'], string> = {
+  ar_followup_due: "入金フォロー",
   recurring_billing: '定期請求',
   obligation: '法令期限',
   task: 'タスク',
@@ -110,8 +111,8 @@ export function HomePage() {
       </div>
 
       {healthError && (
-        <section className="card" style={{ borderColor: 'var(--danger-border)', background: 'var(--danger-bg)' }} role="alert">
-          <p className="error" style={{ margin: 0 }}>{healthError}</p>
+        <section className="card u-border-color-danger-border u-danger-bg" role="alert">
+          <p className="error u-margin-0">{healthError}</p>
         </section>
       )}
 
@@ -127,7 +128,7 @@ export function HomePage() {
 
       {/* 当月サマリー（3指標） */}
       {sales && expenses && (
-        <div className="kpi-grid kpi-hero" style={{ marginTop: 18 }}>
+        <div className="kpi-grid kpi-hero u-mt-18">
           <div className="kpi-card">
             <div className="kpi-label">{month} 売上合計</div>
             <div className="kpi-value">{formatYen(sales.salesTaxIncluded)}</div>
@@ -172,7 +173,7 @@ export function HomePage() {
         {agendaError && <p className="error" role="alert">アラート取得エラー: {agendaError}</p>}
         {!agendaError && agenda === null && <p className="muted">読み込み中…</p>}
         {agenda !== null && agenda.alerts.length === 0 && (
-          <p className="saved" style={{ margin: 0 }}>✓ 期限超過・対応が必要な項目はありません。</p>
+          <p className="saved u-margin-0">✓ 期限超過・対応が必要な項目はありません。</p>
         )}
         {agenda !== null && agenda.alerts.length > 0 && (
           <div className="agenda-list">
@@ -190,7 +191,7 @@ export function HomePage() {
         )}
       </section>
 
-      <p className="muted" style={{ marginTop: 14 }}>
+      <p className="muted u-mt-14">
         ヒント: どの画面でも <strong>Ctrl+K</strong>（Macは <strong>Cmd+K</strong>）で画面移動や取引検索ができます。システム稼働状況は <Link to="/settings">設定</Link> で確認できます。
       </p>
     </div>

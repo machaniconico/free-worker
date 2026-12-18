@@ -197,12 +197,42 @@ pub fn dispatch(
 
     let mut body_val = body.unwrap_or(Value::Null);
     use crate::services::{bank_reconciliation, export_batches, period_guard};
+    use crate::services::{ar_followups, fixed_costs, metrics, fixed_assets::promotion, subcontracts::proposal};
     let _scope = match period_guard::extract(&mut body_val) {
         Ok(value) => period_guard::scope(value),
         Err(e) => return ApiResponse::from_error(e),
     };
 
     match (method.as_str(), &segments[1..]) {
+        ("GET", ["settings", "closing-policy"]) => wrap(period_guard::policy(conn)),
+        ("PUT", ["settings", "closing-policy"]) => wrap(period_guard::set_policy(conn, body_val, ACTOR)),
+        ("GET", ["metrics", "monthly-trend"]) => wrap(metrics::report(conn, &query, false)),
+        ("GET", ["cashflow", "history"]) => wrap(metrics::report(conn, &query, true)),
+        ("GET", ["subcontract-orders", raw, "expense-proposal"]) =>
+            wrap(workflow_id(raw).and_then(|id| proposal::preview(conn, id))),
+        ("POST", ["subcontract-orders", raw, "expense-proposal", "confirm"]) =>
+            wrap_created_or_ok(workflow_id(raw).and_then(|id| proposal::confirm(conn, id, body_val, ACTOR))),
+        ("GET", ["fixed-assets", "promotion-candidates"]) =>
+            wrap(required_rules_year(&query).and_then(|year| promotion::list(conn, year))),
+        ("GET", ["expenses", raw, "asset-promotion"]) =>
+            wrap(workflow_id(raw).and_then(|id| promotion::preview(conn, id))),
+        ("POST", ["expenses", raw, "asset-promotion"]) =>
+            wrap_created(workflow_id(raw).and_then(|id| promotion::promote(conn, id, body_val, ACTOR))),
+        ("GET", ["ar-followups"]) =>
+            wrap(workflow_id(query.get("orderId").map_or("", String::as_str)).and_then(|id| ar_followups::list(conn, id))),
+        ("POST", ["ar-followups"]) => wrap_created(ar_followups::save(conn, None, body_val, ACTOR)),
+        ("PUT", ["ar-followups", raw]) =>
+            wrap(workflow_id(raw).and_then(|id| ar_followups::save(conn, Some(id), body_val, ACTOR))),
+        ("DELETE", ["ar-followups", raw]) =>
+            wrap(workflow_id(raw).and_then(|id| ar_followups::delete(conn, id, ACTOR))),
+        ("GET", ["cashflow", "fixed-costs"]) => wrap(fixed_costs::list(conn)),
+        ("POST", ["cashflow", "fixed-costs"]) => wrap_created(fixed_costs::save(conn, None, body_val, ACTOR)),
+        ("GET", ["cashflow", "fixed-costs", raw]) =>
+            wrap(workflow_id(raw).and_then(|id| fixed_costs::get(conn, id))),
+        ("PUT", ["cashflow", "fixed-costs", raw]) =>
+            wrap(workflow_id(raw).and_then(|id| fixed_costs::save(conn, Some(id), body_val, ACTOR))),
+        ("DELETE", ["cashflow", "fixed-costs", raw]) =>
+            wrap(workflow_id(raw).and_then(|id| fixed_costs::delete(conn, id, ACTOR))),
         ("POST", ["products"]) | ("PUT", ["products", _])
             if !body_val["taxRateBps"].is_null() && !body_val["taxRateBps"].is_i64() =>
             ApiResponse::err(400, "invalid_tax_rate_bps", None),
@@ -1641,7 +1671,10 @@ pub fn dispatch(
             let months = query.get("months").map(|value| value.parse::<i32>()).transpose()
                 .map_err(|_| CoreError::validation("months は整数で指定してください。"))?.unwrap_or(12);
             let tx = conn.transaction()?;
-            let result = cashflow::summary(&tx, query.get("from").map(String::as_str), months, query.get("asOf").map(String::as_str))?;
+            let cash = parse_opt_nonneg_i64(query.get("cashOnHand"))
+                .map_err(|_| CoreError::validation("cashOnHand は0以上の整数で指定してください。"))?;
+            let result = cashflow::summary_with_cash(&tx, query.get("from").map(String::as_str),
+                months, query.get("asOf").map(String::as_str), cash)?;
             tx.commit()?;
             Ok(result)
         })()),
@@ -1915,6 +1948,10 @@ fn split_path_and_query(raw: &str) -> (String, HashMap<String, String>) {
         return (parsed.path().to_string(), query);
     }
     (raw.split('?').next().unwrap_or(raw).to_string(), HashMap::new())
+}
+
+fn workflow_id(s: &str) -> Result<i64, CoreError> {
+    parse_id(s).ok_or_else(|| CoreError::validation_coded("invalid_id", "ID が不正です"))
 }
 
 fn parse_id(s: &str) -> Option<i64> {

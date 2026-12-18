@@ -105,7 +105,7 @@ export function TaxReportPage() {
       <h1>確定申告</h1>
       {(searchParams.has('missing') || (searchParams.has('year') && !requestedYear)) && <p role="status">{missingTarget}</p>}
       {isTauriDesktop() && (
-        <div role="tablist" aria-label="確定申告" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div role="tablist" aria-label="確定申告" className="u-d-flex u-gap-8 u-wrap">
           <button type="button" id="tax-tab-annual" role="tab" aria-controls="tax-panel-annual" aria-selected={tab === 'annual'}
             className={tab === 'annual' ? 'btn primary' : 'btn'} onClick={() => setTab('annual')}>年間集計</button>
           <button type="button" id="tax-tab-filing-sheet" role="tab" aria-controls="tax-panel-filing-sheet" aria-selected={tab === 'filing-sheet'}
@@ -174,8 +174,8 @@ export function TaxReportPage() {
       {tab === 'invoice' && <InvoiceComparisonPanel key={year} year={year} />}
       {tab === 'annual' && <div id="tax-panel-annual" role="tabpanel" aria-labelledby={isTauriDesktop() ? 'tax-tab-annual' : undefined}>
         <p className="lead">年間の売上・経費・粗利を集計します。</p>
-      {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
-      {loading && <p style={{ color: 'var(--muted)', marginTop: 12 }}>読み込み中…</p>}
+      {error && <p className="error u-mt-12">{error}</p>}
+      {loading && <p className="u-color-muted u-mt-12">読み込み中…</p>}
 
       {!loading && report && (
         <>
@@ -257,7 +257,7 @@ export function TaxReportPage() {
 
           {report.months.length === 0 && (
             <section className="card">
-              <p style={{ color: 'var(--muted)' }}>{year}年のデータがありません。</p>
+              <p className="u-color-muted">{year}年のデータがありません。</p>
             </section>
           )}
         </>
@@ -589,7 +589,7 @@ function TaxReservePanel({ year, payrollEnabled, sideJobEnabled }: { year: numbe
               <small>重複がなければ 0。空欄の場合は、両方の合計のうち少ない方を重複額とします。</small>
             </label>}
           </details>
-          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          <div className="u-d-flex u-gap-8 u-mt-12 u-wrap">
             <button className="btn primary" type="submit" disabled={estimating || saving}>{estimating ? '計算中…' : '試算する'}</button>
             <button className="btn" type="button" disabled={saving || estimating || !estimate} onClick={() => saveSnapshot()}>現在の入力で試算を保存</button>
           </div>
@@ -602,7 +602,7 @@ function TaxReservePanel({ year, payrollEnabled, sideJobEnabled }: { year: numbe
         <h2>所得控除・控除証明書</h2>
         {deductions.length === 0 && <p>控除の登録がありません。</p>}
         {deductions.length > 0 && (
-          <div style={{ overflowX: 'auto' }}>
+          <div className="u-overflow-x-auto">
             <table className="data-table">
               <thead><tr><th>区分</th><th>項目名</th><th className="num">支払額</th><th className="num">控除額</th><th>証明書</th><th>操作</th></tr></thead>
               <tbody>{deductions.map((row) => (
@@ -764,7 +764,7 @@ function TaxReserveBreakdown({ estimate }: { estimate: TaxReserveEstimate }) {
         </ul>
         {estimated.kokuhoMode === 'estimate' && <p>国保の例示料率は{estimated.kokuhoExampleMunicipality}です。</p>}
       </details>
-      <div style={{ marginTop: 12 }}>
+      <div className="u-mt-12">
         <h3>予定納税</h3>
         {exact.prepayment.required === null && <p>基準額を入力すると判定します。</p>}
         {exact.prepayment.required === false && <p>入力された基準額は予定納税の基準に達していません。</p>}
@@ -776,7 +776,7 @@ function TaxReserveBreakdown({ estimate }: { estimate: TaxReserveEstimate }) {
         )}
       </div>
       {estimate.warnings.length > 0 && <ul>{estimate.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-      {estimate.disclaimers.map((item) => <p key={item.text} style={{ color: 'var(--muted)', fontSize: 13 }}>{item.text}</p>)}
+      {estimate.disclaimers.map((item) => <p key={item.text} className="u-color-muted u-fs-13">{item.text}</p>)}
     </>
   );
 }
@@ -918,7 +918,7 @@ function InvoiceComparisonResult({ result }: { result: InvoiceCompResult }) {
           <li><span>集計の開始日</span><b>{result.taxableFrom}</b></li>
           <li><span>基準期間の課税売上高</span><b>{result.basePeriodTaxableSales === null ? '未設定' : formatYen(result.basePeriodTaxableSales)}</b></li>
         </ul>
-        <div style={{ overflowX: 'auto' }}>
+        <div className="u-overflow-x-auto">
           <table className="data-table">
             <thead><tr><th>方式</th><th className="num">国税</th><th className="num">地方消費税</th><th className="num">納付・還付合計</th><th>適用の確認</th></tr></thead>
             <tbody>{methods.map(({ name, detail, amount }) => (
@@ -963,7 +963,7 @@ function InvoiceComparisonResult({ result }: { result: InvoiceCompResult }) {
           </table>
         )}
         {result.warnings.length > 0 && <ul>{result.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-        <p style={{ color: 'var(--muted)', fontSize: 13 }}>{result.disclaimer}</p>
+        <p className="u-color-muted u-fs-13">{result.disclaimer}</p>
       </section>
     </>
   );

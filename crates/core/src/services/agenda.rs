@@ -49,6 +49,7 @@ pub fn today_agenda(
     let stale_days = opts.stale_days.unwrap_or(DEFAULT_STALE_DAYS);
 
     let mut alerts = Vec::new();
+    alerts.extend(super::ar_followups::agenda_alerts(conn, &today_str, soon_days)?);
     alerts.extend(obligation_alerts(conn, &today_str, soon_days)?);
     alerts.extend(task_alerts(conn, &today_str, soon_days)?);
     alerts.extend(document_review_alerts(conn, &today_str, soon_days)?);

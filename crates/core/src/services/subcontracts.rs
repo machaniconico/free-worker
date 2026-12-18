@@ -1,3 +1,4 @@
+pub(crate) mod proposal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Datelike, NaiveDate};
@@ -383,6 +384,7 @@ pub struct Subcontract {
     pub withholding_remitted_on: Option<String>,
     pub payment_record_note: Option<String>,
     pub expense_id: Option<i64>,
+    pub expense_link_origin: Option<String>,
     pub terms_attachment_id: Option<i64>,
     pub shiharai_chosho_issued: bool,
     pub expected_delivery_on: Option<String>,
@@ -483,6 +485,7 @@ fn read_order(r: &Row<'_>) -> rusqlite::Result<Subcontract> {
         is_individual: r.get(30)?,
         created_at: r.get(31)?,
         updated_at: r.get(32)?,
+        expense_link_origin: r.get(33)?,
         ..Subcontract::default()
     })
 }
@@ -495,7 +498,8 @@ fn order_rows(conn: &Connection, id: Option<i64>) -> CoreResult<Vec<Subcontract>
                 o.payment_record_note, o.expense_id, o.terms_attachment_id, o.shiharai_chosho_issued,
                 o.expected_delivery_on, o.delivery_place, o.inspection_required, o.inspection_due_on,
                 o.payment_method, o.withholding_special_approved, o.obligation_confirmed_on, o.reportable_reward,
-                COALESCE(o.withholding_category_at_order,v.withholding_category), v.is_individual, o.created_at, o.updated_at
+                COALESCE(o.withholding_category_at_order,v.withholding_category), v.is_individual, o.created_at, o.updated_at,
+                CASE WHEN o.expense_id IS NOT NULL THEN o.expense_link_origin END
          FROM subcontractor_orders o JOIN vendors v ON o.vendor_id=v.id
          WHERE (?1 IS NULL OR o.id=?1) ORDER BY o.ordered_on DESC, o.id DESC",
     )?;
@@ -678,6 +682,21 @@ pub fn get_order(conn: &Connection, id: i64) -> CoreResult<Option<Subcontract>> 
     Ok(order_rows(conn, Some(id))?.pop())
 }
 
+fn ensure_expense_unlinked(conn: &Connection, expense: i64) -> CoreResult<()> {
+    let linked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM subcontractor_orders WHERE expense_id=?1)
+             OR EXISTS(SELECT 1 FROM fixed_assets WHERE expense_id=?1)
+             OR EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id=?1)
+             OR EXISTS(SELECT 1 FROM payroll_payments WHERE expense_id=?1)",
+        [expense],
+        |r| r.get(0),
+    )?;
+    if linked {
+        return Err(super::records::conflict("expense_already_linked"));
+    }
+    Ok(())
+}
+
 fn guard_order(
     conn: &Connection,
     actor: &str,
@@ -685,14 +704,22 @@ fn guard_order(
     old: Option<&Subcontract>,
     new: Option<&Subcontract>,
 ) -> CoreResult<()> {
-    let linked = super::expenses::linked_expense_dates(
-        conn, old.and_then(|o| o.expense_id), new.and_then(|o| o.expense_id),
-    )?;
+    let before = old.and_then(|o| o.expense_id);
+    let after = new.and_then(|o| o.expense_id);
+    let mut linked = super::expenses::linked_expense_dates(conn, before, after)?;
+    let mut years = Vec::new();
+    for expense in before.into_iter().chain(after.filter(|_| after != before)) {
+        super::expenses::linked_periods(conn, expense, &mut linked, &mut years)?;
+    }
     let dates: Vec<_> = old.into_iter().chain(new)
         .filter_map(|o| o.paid_on.as_deref())
         .chain(linked.iter().map(String::as_str))
         .collect();
-    super::period_guard::dates(conn, actor, ORDERS, id, &dates)
+    super::period_guard::assert_writable(
+        conn,
+        actor,
+        super::period_guard::Touch { entity: ORDERS, entity_id: id, dates: &dates, years: &years },
+    )
 }
 
 pub fn save_order(
@@ -712,6 +739,12 @@ pub fn save_order(
             ..Subcontract::default()
         })
         .apply(p)?;
+    if old.as_ref().and_then(|x| x.expense_id) != o.expense_id {
+        if let Some(expense) = o.expense_id {
+            ensure_expense_unlinked(&tx, expense)?;
+        }
+        o.expense_link_origin = o.expense_id.map(|_| "manual".into());
+    }
     guard_order(&tx, actor, id, old.as_ref(), Some(&o))?;
     let vendor = get_vendor(&tx, o.vendor_id)?
         .ok_or_else(|| CoreError::validation("外注先を選択してください"))?;
@@ -775,7 +808,8 @@ pub fn save_order(
         o.reportable_reward,
         o.withholding_category,
         id,
-        o.updated_at
+        o.updated_at,
+        o.expense_link_origin
     ];
     let saved_id = match &old {
         Some(old) => {
@@ -796,7 +830,7 @@ pub fn save_order(
                  withholding_remitted_on=?15,payment_record_note=?16,expense_id=?17,terms_attachment_id=?18,
                  shiharai_chosho_issued=?19,expected_delivery_on=?20,delivery_place=?21,inspection_required=?22,
                  inspection_due_on=?23,payment_method=?24,withholding_special_approved=?25,obligation_confirmed_on=?26,
-                 reportable_reward=?27,withholding_category_at_order=?28,updated_at=?30 WHERE id=?29", data,
+                 reportable_reward=?27,withholding_category_at_order=?28,updated_at=?30,expense_link_origin=?31 WHERE id=?29", data,
             )?;
             old.id
         }
@@ -806,9 +840,9 @@ pub fn save_order(
                  delivered_on,accepted_on,due_date,gross_amount,tax_amount,withholding_tax,net_payable,status,
                  paid_on,withholding_remitted_on,payment_record_note,expense_id,terms_attachment_id,shiharai_chosho_issued,
                  expected_delivery_on,delivery_place,inspection_required,inspection_due_on,payment_method,
-                 withholding_special_approved,obligation_confirmed_on,reportable_reward,withholding_category_at_order,id,updated_at)
+                 withholding_special_approved,obligation_confirmed_on,reportable_reward,withholding_category_at_order,id,updated_at,expense_link_origin)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,
-                         ?23,?24,?25,?26,?27,?28,?29,?30)", data,
+                         ?23,?24,?25,?26,?27,?28,?29,?30,?31)", data,
             )?;
             tx.last_insert_rowid()
         }

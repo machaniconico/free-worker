@@ -543,6 +543,7 @@ pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreR
     )?;
     tx.execute("DELETE FROM invoices WHERE order_id = ?1", [id])?;
     receivables::backup_events(tx, id, actor)?;
+    super::ar_followups::backup_for_order(tx, id, actor)?;
     delete_order_payments_in_tx(tx, id, actor)?;
     tx.execute("DELETE FROM orders WHERE id = ?1", [id])?;
     Ok(true)

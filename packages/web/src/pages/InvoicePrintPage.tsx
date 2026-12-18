@@ -69,9 +69,9 @@ export function InvoicePrintPage() {
     }
   };
 
-  if (loading) return <p style={{ padding: 32, color: 'var(--muted)' }}>読み込み中…</p>;
-  if (error) return <p style={{ padding: 32, color: 'var(--danger)' }}>エラー: {error}</p>;
-  if (!invoice) return <p style={{ padding: 32, color: 'var(--muted)' }}>請求書が見つかりません。</p>;
+  if (loading) return <p className="u-padding-32 u-color-muted">読み込み中…</p>;
+  if (error) return <p className="u-padding-32 u-color-danger">エラー: {error}</p>;
+  if (!invoice) return <p className="u-padding-32 u-color-muted">請求書が見つかりません。</p>;
 
   return (
     <div className="invoice-wrap">
@@ -87,7 +87,7 @@ export function InvoicePrintPage() {
           送付文面をコピー
         </button>
         <Link to="/sales" className="btn">← 売上一覧に戻る</Link>
-        {printError && <p className="error" role="alert" style={{ margin: 0 }}>{printError}</p>}
+        {printError && <p className="error u-margin-0" role="alert">{printError}</p>}
       </div>
 
       {/* Unqualified warning */}
@@ -132,20 +132,20 @@ export function InvoicePrintPage() {
           <thead>
             <tr>
               <th>品目</th>
-              <th style={{ textAlign: 'center' }}>数量</th>
-              <th style={{ textAlign: 'right' }}>単価(税込)</th>
-              <th style={{ textAlign: 'right' }}>小計(税込)</th>
-              <th style={{ textAlign: 'center' }}>税率</th>
+              <th className="u-text-align-center">数量</th>
+              <th className="u-text-align-right">単価(税込)</th>
+              <th className="u-text-align-right">小計(税込)</th>
+              <th className="u-text-align-center">税率</th>
             </tr>
           </thead>
           <tbody>
             {invoice.items.map((item, i) => (
               <tr key={i}>
                 <td>{item.productTitle}</td>
-                <td style={{ textAlign: 'center' }}>{item.quantity}</td>
-                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.unitPriceTaxIncluded)}</td>
-                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.subtotalTaxIncluded)}</td>
-                <td style={{ textAlign: 'center' }}>{item.taxRate}%</td>
+                <td className="u-text-align-center">{item.quantity}</td>
+                <td className="u-text-align-right">{formatYenPrint(item.unitPriceTaxIncluded)}</td>
+                <td className="u-text-align-right">{formatYenPrint(item.subtotalTaxIncluded)}</td>
+                <td className="u-text-align-center">{item.taxRate}%</td>
               </tr>
             ))}
           </tbody>

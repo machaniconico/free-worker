@@ -378,7 +378,7 @@ pub(super) fn linked_expense_dates(
 }
 
 /// 経費と紐づく固定資産・外注支払・給与支払の期間を集める(紐付け先の帳簿にも効くため)。
-fn linked_periods(conn: &Connection, id: i64, dates: &mut Vec<String>, years: &mut Vec<i32>) -> CoreResult<()> {
+pub(super) fn linked_periods(conn: &Connection, id: i64, dates: &mut Vec<String>, years: &mut Vec<i32>) -> CoreResult<()> {
     let mut stmt = conn.prepare(
         "SELECT acquisition_date, in_service_date, disposed_date FROM fixed_assets WHERE expense_id = ?1",
     )?;

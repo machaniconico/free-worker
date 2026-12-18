@@ -96,9 +96,9 @@ export function QuotePrintPage() {
     };
   }, [id]);
 
-  if (loading) return <p style={{ padding: 32, color: 'var(--muted)' }}>読み込み中…</p>;
-  if (error) return <p style={{ padding: 32, color: 'var(--danger)' }}>エラー: {error}</p>;
-  if (!quote) return <p style={{ padding: 32, color: 'var(--muted)' }}>見積書が見つかりません。</p>;
+  if (loading) return <p className="u-padding-32 u-color-muted">読み込み中…</p>;
+  if (error) return <p className="u-padding-32 u-color-danger">エラー: {error}</p>;
+  if (!quote) return <p className="u-padding-32 u-color-muted">見積書が見つかりません。</p>;
 
   const buyerName = customer?.displayName ?? (quote.customerId != null ? `顧客ID: ${quote.customerId}` : '—');
 
@@ -108,7 +108,7 @@ export function QuotePrintPage() {
         <button className="btn primary" onClick={() => window.print()}>
           印刷 / PDF保存
         </button>
-        <a href="/quotes" className="btn" style={{ marginLeft: 8 }}>← 見積一覧に戻る</a>
+        <a href="/quotes" className="btn u-ml-8">← 見積一覧に戻る</a>
       </div>
 
       <div className="invoice-body paper-sheet">
@@ -139,18 +139,18 @@ export function QuotePrintPage() {
           <thead>
             <tr>
               <th>品目</th>
-              <th style={{ textAlign: 'center' }}>数量</th>
-              <th style={{ textAlign: 'right' }}>単価(税込)</th>
-              <th style={{ textAlign: 'right' }}>小計(税込)</th>
+              <th className="u-text-align-center">数量</th>
+              <th className="u-text-align-right">単価(税込)</th>
+              <th className="u-text-align-right">小計(税込)</th>
             </tr>
           </thead>
           <tbody>
             {quote.items.map((item, i) => (
               <tr key={item.id ?? i}>
                 <td>{item.description ?? (item.productId != null ? `商品ID: ${item.productId}` : '—')}</td>
-                <td style={{ textAlign: 'center' }}>{item.quantity}</td>
-                <td style={{ textAlign: 'right' }}>{formatYenPrint(item.unitPriceTaxIncluded)}</td>
-                <td style={{ textAlign: 'right' }}>{formatYenPrint(itemSubtotal(item))}</td>
+                <td className="u-text-align-center">{item.quantity}</td>
+                <td className="u-text-align-right">{formatYenPrint(item.unitPriceTaxIncluded)}</td>
+                <td className="u-text-align-right">{formatYenPrint(itemSubtotal(item))}</td>
               </tr>
             ))}
           </tbody>

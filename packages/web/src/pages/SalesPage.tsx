@@ -530,9 +530,9 @@ export function SalesPage() {
         </div>
         <div className="actions">
           <button type="button" className="btn primary" onClick={openCreate}>+ 注文を追加</button>
-          <label className="btn" style={{ cursor: 'pointer' }}>
+          <label className="btn u-cursor-pointer">
             CSV取込
-            <input ref={fileRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={(e) => void handleImport(e)} />
+            <input ref={fileRef} type="file" accept=".csv" className="u-d-none" onChange={(e) => void handleImport(e)} />
           </label>
           <button
             type="button"
@@ -586,16 +586,15 @@ export function SalesPage() {
         </div>
         <input
           type="search"
-          className="input"
-          style={{ maxWidth: 240 }}
+          className="input u-max-width-240"
           placeholder="商品名・顧客・注文番号で検索…"
           value={keyword}
           onChange={(e) => updateParam('q', e.target.value || null)}
         />
       </div>
 
-      {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
-      {loading && <p className="muted" style={{ marginTop: 12 }}>読み込み中…</p>}
+      {error && <p className="error u-mt-12" role="alert">{error}</p>}
+      {loading && <p className="muted u-mt-12">読み込み中…</p>}
 
       {summary && (
         <div className="kpi-grid">
@@ -664,7 +663,7 @@ export function SalesPage() {
             <span>注文日</span>
             <input type="date" required value={formOrderedAt} onChange={(e) => setFormOrderedAt(e.target.value)} autoFocus />
           </label>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>顧客（任意）</span>
             <select data-entry-focus value={formCustomerId} onChange={(e) => setFormCustomerId(e.target.value)}>
               <option value="">指定なし</option>
@@ -693,7 +692,7 @@ export function SalesPage() {
               }} />}
             </>}
           </div>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>商品名・サービス名</span>
             <input
               type="text"
@@ -702,7 +701,7 @@ export function SalesPage() {
               placeholder="例: Webアプリ設計・開発"
             />
           </label>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>{productId && simpleLine ? '税込単価' : '税込金額'}（円・整数）</span>
             <input
               type="text"
@@ -715,7 +714,7 @@ export function SalesPage() {
               placeholder="例: 110000（全角・カンマ可）"
             />
           </label>
-          <div className="field field-stack" style={{ marginTop: 12 }}>
+          <div className="field field-stack u-mt-12">
             <span>消費税（円・整数）</span>
             <div className="actions">
               <input
@@ -731,7 +730,7 @@ export function SalesPage() {
               <button type="button" className="btn sm" onClick={() => setFormTaxAmount('0')}>0円</button>
             </div>
           </div>
-          <div className="field field-stack" style={{ marginTop: 12 }}>
+          <div className="field field-stack u-mt-12">
             <span>源泉徴収税（円・任意）</span>
             <div className="actions">
               <input
@@ -753,7 +752,7 @@ export function SalesPage() {
             </div>
             <small className="muted">税込金額からサーバー側で算出（10.21% / 20.42%）</small>
           </div>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>入金状態</span>
             <select value={formStatus} onChange={(e) => setFormStatus(e.target.value)}>
               {STATUS_OPTIONS.map((opt) => (
@@ -762,7 +761,7 @@ export function SalesPage() {
             </select>
           </label>
 
-          {formError && <p className="error" role="alert" style={{ marginTop: 12 }}>{formError}</p>}
+          {formError && <p className="error u-mt-12" role="alert">{formError}</p>}
 
       </EntryDrawer>}
 
@@ -775,7 +774,7 @@ export function SalesPage() {
         {!!paymentSummary?.warnings?.length && <p role="status">日付または返金額に不明な記録があります。残高は参考値です。</p>}
         {!!paymentSummary?.overpaidAmount && <p>過入金 {formatYen(paymentSummary.overpaidAmount)}</p>}
         {paymentSummary && (
-          <ul className="kv" style={{ marginBottom: 14 }}>
+          <ul className="kv u-mb-14">
             <li><span>注文税込合計</span><b>{formatYen(paymentSummary.orderTotal)}</b></li>
             <li><span>入金合計</span><b>{formatYen(paymentSummary.paidTotal)}</b></li>
             {desktop && paymentSummary.settledTotal !== undefined && (
@@ -793,7 +792,7 @@ export function SalesPage() {
         {paymentLoading && <p className="muted">入金履歴を読み込み中…</p>}
         {paymentError && <p className="error" role="alert">{paymentError}</p>}
         {paymentReloadHint && (
-          <div className="actions" style={{ marginBottom: 12 }}>
+          <div className="actions u-mb-12">
             <span className="error">{paymentReloadHint}</span>
             {paymentOrder?.id != null && (
               <button type="button" className="btn sm" onClick={() => void loadPayments(String(paymentOrder.id), true)}>
@@ -862,14 +861,14 @@ export function SalesPage() {
               <input type="text" value={paymentNote} onChange={(e) => setPaymentNote(e.target.value)} placeholder="任意" />
             </label>
           </div>
-          <div className="actions" style={{ marginTop: 14 }}>
+          <div className="actions u-mt-14">
             <button type="submit" className="btn primary" disabled={paymentSaving}>
               {paymentSaving ? '記録中…' : '入金を記録 (Ctrl+Enter)'}
             </button>
           </div>
         </form>
 
-        <h3 style={{ marginTop: 22 }}>入金履歴</h3>
+        <h3 className="u-mt-22">入金履歴</h3>
         {payments.length === 0 && !paymentLoading ? (
           <p className="muted">まだ入金記録がありません。</p>
         ) : (
@@ -887,7 +886,7 @@ export function SalesPage() {
               <tbody>
                 {payments.map((p) => (
                   <tr key={p.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{p.paidOn}</td>
+                    <td className="u-white-space-nowrap">{p.paidOn}</td>
                     <td className="num">{formatYen(p.amount)}</td>
                     {desktop && (
                       <>

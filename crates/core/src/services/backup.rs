@@ -34,17 +34,20 @@ const SCRYPT_LOG_N: u8 = 14;
 const SCRYPT_R: u32 = 8;
 const SCRYPT_P: u32 = 1;
 
-const MAIN_TABLES: &[&str] = &[
-    "business_profiles",
-    "products",
-    "subscription_plans",
-    "orders",
-    "order_items",
-    "recurring_billings",
-    "invoices",
-    "audit_logs",
-    "backup_history",
-    "restore_test_logs",
+const MAIN_TABLES: &[(&str, &str)] = &[
+    ("business_profiles", "SELECT COUNT(*) FROM business_profiles"),
+    ("products", "SELECT COUNT(*) FROM products"),
+    ("subscription_plans", "SELECT COUNT(*) FROM subscription_plans"),
+    ("orders", "SELECT COUNT(*) FROM orders"),
+    ("order_items", "SELECT COUNT(*) FROM order_items"),
+    ("recurring_billings", "SELECT COUNT(*) FROM recurring_billings"),
+    ("invoices", "SELECT COUNT(*) FROM invoices"),
+    ("audit_logs", "SELECT COUNT(*) FROM audit_logs"),
+    ("backup_history", "SELECT COUNT(*) FROM backup_history"),
+    ("restore_test_logs", "SELECT COUNT(*) FROM restore_test_logs"),
+    ("subcontractor_orders", "SELECT COUNT(*) FROM subcontractor_orders"),
+    ("ar_followups", "SELECT COUNT(*) FROM ar_followups"),
+    ("cashflow_fixed_costs", "SELECT COUNT(*) FROM cashflow_fixed_costs"),
 ];
 
 pub use v2::{
@@ -517,18 +520,17 @@ fn find_backup_id(source_db_path: &Path, backup_file: &str) -> Option<i64> {
 
 fn count_main_tables(conn: &Connection) -> CoreResult<HashMap<String, i64>> {
     let mut counts = HashMap::new();
-    for table in MAIN_TABLES {
+    for &(table, sql) in MAIN_TABLES {
         let exists: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-            [*table],
+            [table],
             |r| r.get(0),
         )?;
         if !exists {
             continue;
         }
-        let sql = format!("SELECT COUNT(*) FROM {table}");
-        let n: i64 = conn.query_row(&sql, [], |r| r.get(0))?;
-        counts.insert((*table).to_string(), n);
+        let n: i64 = conn.query_row(sql, [], |r| r.get(0))?;
+        counts.insert(table.to_string(), n);
     }
     Ok(counts)
 }

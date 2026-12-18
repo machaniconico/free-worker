@@ -69,6 +69,7 @@ struct Event {
     legacy: bool,
 }
 impl Event {
+    fn cash(&self) -> i64 { self.refund.unwrap_or_default() }
     fn state(status: &str) -> Self {
         Self {
             status: status.into(),
@@ -106,9 +107,9 @@ impl Ledger {
         r.manual = r.payment_status == "paid";
         let mut unknown = true;
         if let Some(e) = self.refund {
+            r.cash_refund = e.cash();
             r.refund_status = e.status;
             r.claim_reduction = e.reduction.unwrap_or_default();
-            r.cash_refund = e.refund.unwrap_or_default();
             unknown = e.refund.is_none();
             if e.legacy && r.refund_status == "refunded" {
                 r.warnings.push("unknown_refund_date".into())
@@ -602,4 +603,25 @@ pub(super) fn backup_events(conn: &Connection, id: i64, actor: &str) -> CoreResu
         )?;
     }
     Ok(())
+}
+
+// Refund events replace the cumulative balance. Attribute only its change to each day.
+pub(super) fn cash_refund_changes(c: &Connection, from: &str, to: &str) -> CoreResult<Vec<(String,i128)>> {
+    let mut stmt = c.prepare("SELECT order_id,effective_on,status,claim_reduction,cash_refund,legacy
+        FROM order_receivable_events WHERE kind='refund' AND effective_on<=?1
+        ORDER BY order_id,effective_on,id")?;
+    let mut rows = stmt.query([to])?;
+    let mut changes = Vec::new();
+    let mut previous = None;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let day: String = row.get(1)?;
+        let amount = Event::read(row)?.cash();
+        let old = previous.filter(|(order,_)| *order == id).map_or(0, |(_,n)| n);
+        if day.as_str() >= from && old != amount {
+            changes.push((day,i128::from(amount) - i128::from(old)));
+        }
+        previous = Some((id,amount));
+    }
+    Ok(changes)
 }

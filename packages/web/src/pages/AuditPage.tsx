@@ -43,25 +43,25 @@ export function AuditPage() {
       <h1>監査ログ</h1>
       <p className="lead">システム操作の履歴を確認します。フィルタで絞り込みができます。</p>
 
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 16, flexWrap: 'wrap' }}>
-        <div className="field" style={{ margin: 0 }}>
+      <div className="u-d-flex u-gap-12 u-align-items-center u-mt-16 u-wrap">
+        <div className="field u-margin-0">
           <span>エンティティ種別</span>
           <input
             type="text"
             value={entityType}
             onChange={(e) => setEntityType(e.target.value)}
             placeholder="例: product"
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)' }}
+            className="u-padding-8-10 u-radius-m u-bordered u-inset u-color-text"
           />
         </div>
-        <div className="field" style={{ margin: 0 }}>
+        <div className="field u-margin-0">
           <span>アクション</span>
           <input
             type="text"
             value={action}
             onChange={(e) => setAction(e.target.value)}
             placeholder="例: create"
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)' }}
+            className="u-padding-8-10 u-radius-m u-bordered u-inset u-color-text"
           />
         </div>
         <button
@@ -74,12 +74,12 @@ export function AuditPage() {
       </div>
 
       {error && <p className="error">{error}</p>}
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
 
       <section className="card">
         <h2>ログ一覧</h2>
         {!loading && entries.length === 0 && !error && (
-          <p style={{ color: 'var(--muted)' }}>ログがありません。</p>
+          <p className="u-color-muted">ログがありません。</p>
         )}
         {entries.length > 0 && (
           <table className="data-table">
@@ -95,11 +95,11 @@ export function AuditPage() {
             <tbody>
               {entries.map((e, i) => (
                 <tr key={e.id ?? i}>
-                  <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{String(e.createdAt ?? '—')}</td>
+                  <td className="u-fs-12 u-white-space-nowrap">{String(e.createdAt ?? '—')}</td>
                   <td><span className="badge badge-default">{String(e.entityType ?? '—')}</span></td>
                   <td><span className="badge badge-muted">{String(e.action ?? '—')}</span></td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{String(e.entityId ?? '—')}</td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{String(e.actorId ?? '—')}</td>
+                  <td className="u-font-family-monospace u-fs-12">{String(e.entityId ?? '—')}</td>
+                  <td className="u-font-family-monospace u-fs-12">{String(e.actorId ?? '—')}</td>
                 </tr>
               ))}
             </tbody>

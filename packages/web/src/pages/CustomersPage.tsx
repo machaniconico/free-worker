@@ -98,38 +98,34 @@ export function CustomersPage() {
       {target.missing && <p role="status">{missingTarget}</p>}
       <p className="lead">顧客情報と同意記録を管理します。</p>
 
-      <section className="card" style={{ borderColor: 'var(--accent)', borderWidth: 1 }}>
+      <section className="card u-border-color-accent u-border-width-1">
         <h2>プライバシーに関する注意</h2>
-        <p style={{ color: 'var(--muted)', margin: 0, fontSize: 13 }}>
+        <p className="u-color-muted u-margin-0 u-fs-13">
           このシステムはメールアドレスを平文保存しない設計です。顧客登録時もメールアドレスの入力は任意です。
           個人を特定できる情報の入力は最小限にとどめることを推奨します。
         </p>
       </section>
 
       {error && <p className="error">{error}</p>}
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, marginTop: 0 }}>
-        <section className="card" style={{ marginTop: 18 }}>
+      <div className="u-d-grid u-two-columns u-gap-18 u-mt-0">
+        <section className="card u-mt-18">
           <h2>顧客一覧</h2>
-          {customers.length === 0 && !loading && <p style={{ color: 'var(--muted)' }}>顧客がいません。</p>}
+          {customers.length === 0 && !loading && <p className="u-color-muted">顧客がいません。</p>}
           {customers.map((c, i) => (
             <div
               key={c.id ?? i} id={'customerId-' + c.id} tabIndex={-1}
               onClick={() => c.id && loadConsents(c.id)}
-              style={{
-                padding: '8px 10px', borderRadius: 8, cursor: 'pointer', marginBottom: 4,
-                background: selectedId === c.id ? 'var(--panel-2)' : 'transparent',
-                border: '1px solid ' + (selectedId === c.id ? 'var(--accent)' : 'transparent'),
-              }}
+              className={selectedId === c.id ? 'customer-choice selected' : 'customer-choice'}
             >
-              <div style={{ fontWeight: 600 }}>{String(c.displayName ?? '(名前なし)')}</div>
-              {c.note && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{String(c.note)}</div>}
+              <div className="u-fw-600">{String(c.displayName ?? '(名前なし)')}</div>
+              {c.note && <div className="u-fs-12 u-color-muted">{String(c.note)}</div>}
             </div>
           ))}
         </section>
 
-        <section className="card" style={{ marginTop: 18 }}>
+        <section className="card u-mt-18">
           <h2>顧客登録</h2>
           <label className="field">
             <span>表示名</span>
@@ -145,7 +141,7 @@ export function CustomersPage() {
             <span>メモ</span>
             <input type="text" value={String(form.note ?? '')} onChange={(e) => setForm({ ...form, note: e.target.value })} />
           </label>
-          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="u-mt-8 u-d-flex u-gap-8 u-align-items-center">
             <button className="btn primary" onClick={() => void addCustomer()}>登録</button>
             {saved && <span className="saved">保存しました</span>}
           </div>
@@ -155,7 +151,7 @@ export function CustomersPage() {
       {selectedCustomer && (
         <section className="card">
           <h2>{String(selectedCustomer.displayName ?? '顧客')} の同意記録</h2>
-          {consentMsg && <p style={{ color: 'var(--accent-2)' }}>{consentMsg}</p>}
+          {consentMsg && <p className="u-color-accent-2">{consentMsg}</p>}
           {consents.length > 0 ? (
             <table className="data-table">
               <thead>
@@ -173,7 +169,7 @@ export function CustomersPage() {
                     </td>
                     <td>
                       {!con.revokedAt && con.id && (
-                        <button className="btn" style={{ color: 'var(--danger)' }} onClick={() => void revokeConsent(con.id!)}>取消</button>
+                        <button className="btn u-color-danger" onClick={() => void revokeConsent(con.id!)}>取消</button>
                       )}
                     </td>
                   </tr>
@@ -181,15 +177,15 @@ export function CustomersPage() {
               </tbody>
             </table>
           ) : (
-            <p style={{ color: 'var(--muted)' }}>同意記録がありません。</p>
+            <p className="u-color-muted">同意記録がありません。</p>
           )}
-          <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="u-mt-12 u-d-flex u-gap-8 u-align-items-center">
             <input
               type="text"
               value={consentType}
               onChange={(e) => setConsentType(e.target.value)}
               placeholder="同意種別(例: terms_v1)"
-              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)', flex: 1 }}
+              className="u-padding-8-10 u-radius-m u-bordered u-inset u-color-text u-flex-1"
             />
             <button className="btn primary" onClick={() => void addConsent()}>同意追加</button>
           </div>

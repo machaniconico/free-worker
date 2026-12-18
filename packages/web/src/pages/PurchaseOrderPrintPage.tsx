@@ -48,11 +48,11 @@ export function PurchaseOrderPrintPage() {
     {view && <article className="invoice-body paper-sheet">
       <h1 className="invoice-title">発注書</h1>
       <p><strong>{view.vendorName} 御中</strong></p>
-      <dl style={{ display: "grid", gridTemplateColumns: "minmax(120px, max-content) 1fr", gap: "8px 4px" }}>
+      <dl className="u-d-grid u-label-grid u-gap-8-4">
         <dt>発注者</dt><dd>{view.issuerName ?? '—'}</dd>
         <dt>発注番号</dt><dd>{view.orderNo}</dd>
         <dt>発注日</dt><dd>{view.orderedOn}</dd>
-        <dt>委託内容</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{view.title}</dd>
+        <dt>委託内容</dt><dd className="u-white-space-pre-wrap">{view.title}</dd>
         <dt>納品・役務提供予定日</dt><dd>{view.expectedDeliveryOn ?? '—'}</dd>
         <dt>納入・役務提供場所</dt><dd>{view.deliveryPlace ?? '—'}</dd>
         {view.inspectionRequired && <><dt>検査完了期日</dt><dd>{view.inspectionDueOn ?? '—'}</dd></>}

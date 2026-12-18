@@ -151,17 +151,17 @@ export function DocumentsPage() {
       <p className="lead">利用規約・プライバシーポリシー等の版管理と公開を行います。</p>
 
       {error && <p className="error">{error}</p>}
-      {publishMsg && <p style={{ color: 'var(--accent-2)' }}>{publishMsg}</p>}
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {publishMsg && <p className="u-color-accent-2">{publishMsg}</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
 
       {/* ── 草案生成セクション ── */}
       <section className="card">
         <h2>プロフィールから草案生成</h2>
-        <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 12 }}>
+        <p className="u-color-muted u-fs-13 u-mb-12">
           登録済みの事業プロフィール情報を元に文書の草案を自動生成します。
           生成後にプレビューで確認し、draft として保存できます。
         </p>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="u-d-flex u-gap-10 u-align-items-center u-wrap">
           <select
             value={genDocType}
             onChange={(e) => {
@@ -169,10 +169,7 @@ export function DocumentsPage() {
               setGenDraft(null);
               setGenSaved(false);
             }}
-            style={{
-              padding: '8px 10px', borderRadius: 8,
-              border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)',
-            }}
+            className="u-padding-8-10 u-radius-m u-bordered u-inset u-color-text"
           >
             {GENERATE_DOC_TYPES.map((t) => (
               <option key={t.value} value={t.value}>{t.label}</option>
@@ -187,13 +184,13 @@ export function DocumentsPage() {
           </button>
         </div>
 
-        {genError && <p className="error" style={{ marginTop: 8 }}>{genError}</p>}
+        {genError && <p className="error u-mt-8">{genError}</p>}
 
         {genDraft && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+          <div className="u-mt-16">
+            <div className="u-d-flex u-align-items-center u-gap-10 u-mb-8 u-wrap">
               <strong>{genDraft.title}</strong>
-              <span style={{ fontSize: 12, color: 'var(--muted)' }}>{genDraft.versionLabel}</span>
+              <span className="u-fs-12 u-color-muted">{genDraft.versionLabel}</span>
               {genDraft.placeholderCount > 0 && (
                 <span className="badge badge-warn">
                   要記入 {genDraft.placeholderCount}件
@@ -207,13 +204,9 @@ export function DocumentsPage() {
               readOnly
               value={genDraft.body}
               rows={10}
-              style={{
-                width: '100%', padding: '8px 10px', borderRadius: 8,
-                border: '1px solid var(--border)', background: 'var(--panel-2)',
-                color: 'var(--text)', fontFamily: 'inherit', resize: 'vertical', fontSize: 13,
-              }}
+              className="u-full-width u-padding-8-10 u-radius-m u-bordered u-inset u-color-text u-font-family-inherit u-resize-vertical u-fs-13"
             />
-            <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div className="u-mt-8 u-d-flex u-gap-8 u-align-items-center">
               <button
                 className="btn primary"
                 onClick={() => void saveDraft()}
@@ -251,9 +244,9 @@ export function DocumentsPage() {
                       {d.state === 'published' ? '公開中' : d.state ?? '下書き'}
                     </span>
                   </td>
-                  <td style={{ fontSize: 12 }}>{String(d.createdAt ?? '—')}</td>
+                  <td className="u-fs-12">{String(d.createdAt ?? '—')}</td>
                   <td>
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div className="u-d-flex u-gap-6">
                       <button className="btn" onClick={() => startEdit(d)}>編集</button>
                       {d.id && d.state !== 'published' && (
                         <button className="btn primary" onClick={() => void publish(d.id!)}>公開</button>
@@ -280,20 +273,16 @@ export function DocumentsPage() {
           <span>バージョン</span>
           <input type="text" value={form.versionLabel ?? ''} onChange={(e) => setForm({ ...form, versionLabel: e.target.value })} placeholder="例: v1.0" />
         </label>
-        <div style={{ margin: '10px 0' }}>
-          <div style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 6 }}>本文</div>
+        <div className="u-margin-10-0">
+          <div className="u-color-muted u-fs-14 u-mb-6">本文</div>
           <textarea
             value={form.body ?? ''}
             onChange={(e) => setForm({ ...form, body: e.target.value })}
             rows={8}
-            style={{
-              width: '100%', padding: '8px 10px', borderRadius: 8,
-              border: '1px solid var(--border)', background: 'var(--panel-2)',
-              color: 'var(--text)', fontFamily: 'inherit', resize: 'vertical', fontSize: 14,
-            }}
+            className="u-full-width u-padding-8-10 u-radius-m u-bordered u-inset u-color-text u-font-family-inherit u-resize-vertical u-fs-14"
           />
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="u-d-flex u-gap-8 u-align-items-center">
           <button className="btn primary" onClick={() => void save()}>{editId ? '更新' : '作成'}</button>
           {editId && <button className="btn" onClick={() => { setForm(EMPTY); setEditId(null); }}>キャンセル</button>}
           {saved && <span className="saved">保存しました</span>}

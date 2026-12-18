@@ -107,7 +107,7 @@ export function ContentPage() {
       <p className="lead">コンテンツプロジェクトのワークフローと公開前チェックを管理します。</p>
 
       {error && <p className="error">{error}</p>}
-      {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted">読み込み中…</p>}
 
       {projects.length > 0 && (
         <section className="card">
@@ -134,13 +134,13 @@ export function ContentPage() {
                           {STATUS_LABELS[String(p.status ?? '')] ?? String(p.status ?? '—')}
                         </span>
                       </td>
-                      <td style={{ fontSize: 12 }}>{String(p.createdAt ?? '—')}</td>
+                      <td className="u-fs-12">{String(p.createdAt ?? '—')}</td>
                       <td>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <div className="u-d-flex u-gap-6 u-wrap">
                           <select
                             value={String(p.status ?? 'draft')}
                             onChange={(e) => p.id && void updateStatus(p.id, e.target.value)}
-                            style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)', fontSize: 13 }}
+                            className="u-padding-4-8 u-radius-s u-bordered u-inset u-color-text u-fs-13"
                           >
                             {Object.entries(STATUS_LABELS).map(([v, l]) => (
                               <option key={v} value={v}>{l}</option>
@@ -156,16 +156,16 @@ export function ContentPage() {
                     </tr>
                     {expandedId === p.id && (
                       <tr key={`${p.id ?? i}-check`}>
-                        <td colSpan={4} style={{ background: 'var(--panel-2)', padding: '10px 14px' }}>
-                          {!check && <span style={{ color: 'var(--muted)' }}>読み込み中…</span>}
+                        <td colSpan={4} className="u-inset u-padding-10-14">
+                          {!check && <span className="u-color-muted">読み込み中…</span>}
                           {check && blockers.length === 0 && (
-                            <span style={{ color: 'var(--accent-2)' }}>✓ ブロッカーなし。公開可能です。</span>
+                            <span className="u-color-accent-2">✓ ブロッカーなし。公開可能です。</span>
                           )}
                           {check && blockers.length > 0 && (
                             <div>
-                              <span style={{ color: 'var(--danger)', fontWeight: 600 }}>ブロッカー {blockers.length}件:</span>
+                              <span className="u-color-danger u-fw-600">ブロッカー {blockers.length}件:</span>
                               {blockers.map((b, bi) => (
-                                <div key={bi} style={{ fontSize: 13, padding: '3px 0', color: 'var(--muted)' }}>
+                                <div key={bi} className="u-fs-13 u-padding-3-0 u-color-muted">
                                   ⚠️ {b.field && <b>{String(b.field)}: </b>}{String(b.message ?? JSON.stringify(b))}
                                 </div>
                               ))}
@@ -188,7 +188,7 @@ export function ContentPage() {
           <span>タイトル *</span>
           <input type="text" value={String(form.title ?? '')} onChange={(e) => setForm({ ...form, title: e.target.value })} />
         </label>
-        <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div className="u-mt-12 u-d-flex u-gap-8 u-align-items-center">
           <button className="btn primary" onClick={() => void save()}>作成</button>
           {saved && <span className="saved">保存しました</span>}
         </div>

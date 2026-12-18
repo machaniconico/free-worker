@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
-import { EntryDrawer } from '../components/Drawer.js';
+import { METHODS } from './FixedAssetsPage.js';
+import { Drawer, EntryDrawer } from '../components/Drawer.js';
 import { DataTable } from '../components/DataTable.js';
 import { type LedgerRow, useLedgerDetail, yen } from '../lib/ledgerList.js';
 import { useToast } from '../components/ToastProvider.js';
@@ -420,16 +421,15 @@ export function ExpensesPage() {
           value={searchParams.get('category') ?? ''} onChange={e => updateParam('category', e.target.value)} />
         <input
           type="search"
-          className="input"
-          style={{ maxWidth: 240 }}
+          className="input u-max-width-240"
           placeholder="取引先・カテゴリで検索…"
           value={keyword}
           onChange={(e) => updateParam('q', e.target.value || null)}
         />
       </div>
 
-      {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
-      {loading && <p className="muted" style={{ marginTop: 12 }}>読み込み中…</p>}
+      {error && <p className="error u-mt-12" role="alert">{error}</p>}
+      {loading && <p className="muted u-mt-12">読み込み中…</p>}
 
       <div className="kpi-grid">
         {summary && (
@@ -453,6 +453,9 @@ export function ExpensesPage() {
           </>
         )}
       </div>
+
+      {desktop && <Promotions key={month.slice(0,4)} year={month.slice(0,4)}
+        revision={revision + toast.deletionRevision.expense} changed={load} />}
 
       <section className="card">
         <div className="card-header">
@@ -482,7 +485,7 @@ export function ExpensesPage() {
         <section className="card">
           <h2>家事按分ルール</h2>
           {rules.length > 0 && (
-            <div className="table-wrap" style={{ marginBottom: 16 }}>
+            <div className="table-wrap u-mb-16">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -499,7 +502,7 @@ export function ExpensesPage() {
                       <td className="num">{bpsToPercentStr(rule.businessUseRatioBps)}%</td>
                       <td>{rule.basisNote || '—'}</td>
                       <td>
-                        <div className="actions" style={{ gap: 4 }}>
+                        <div className="actions u-gap-4">
                           <button
                             type="button"
                             className="btn sm"
@@ -560,8 +563,8 @@ export function ExpensesPage() {
               </label>
             </div>
             {ruleId !== null && (
-              <label className="field" style={{ marginTop: 10 }}>
-                <span style={{ width: 'auto' }}>同じカテゴリの登録済み経費にも適用する</span>
+              <label className="field u-mt-10">
+                <span className="u-width-auto">同じカテゴリの登録済み経費にも適用する</span>
                 <input
                   type="checkbox"
                   checked={ruleForm.applyToExisting}
@@ -569,7 +572,7 @@ export function ExpensesPage() {
                 />
               </label>
             )}
-            <div className="actions" style={{ marginTop: 12 }}>
+            <div className="actions u-mt-12">
               <button type="submit" className="btn primary" disabled={saving}>
                 {ruleId === null ? 'ルールを追加' : 'ルールを更新'}
               </button>
@@ -600,11 +603,11 @@ export function ExpensesPage() {
             <span>支出日 <span className="req">必須</span></span>
             <input type="date" value={form.spentAt} onChange={(e) => setForm({ ...form, spentAt: e.target.value })} required autoFocus />
           </label>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>取引先</span>
             <input type="text" data-entry-focus value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} placeholder="例: AWS / さくらインターネット" />
           </label>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>カテゴリ <span className="req">必須</span></span>
             <input
               type="text"
@@ -615,7 +618,7 @@ export function ExpensesPage() {
               required
             />
           </label>
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>税込金額（円・整数）<span className="req">必須</span></span>
             <input
               type="text"
@@ -631,7 +634,7 @@ export function ExpensesPage() {
           </label>
           {desktop && (
             <>
-              <label className="field field-stack" style={{ marginTop: 12 }}>
+              <label className="field field-stack u-mt-12">
                 <span>証憑（任意）</span>
                 <select value={form.attachmentId} onChange={(e) => setForm({ ...form, attachmentId: e.target.value })}>
                   <option value="">未紐付け</option>
@@ -644,7 +647,7 @@ export function ExpensesPage() {
                   ))}
                 </select>
               </label>
-              <div className="form-grid" style={{ marginTop: 12 }}>
+              <div className="form-grid u-mt-12">
                 <label className="field field-stack">
                   <span>インボイス区分</span>
                   <select value={form.invoiceStatus} onChange={(e) => setForm({ ...form, invoiceStatus: e.target.value as InvoiceStatus })}>
@@ -662,7 +665,7 @@ export function ExpensesPage() {
                   </select>
                 </label>
               </div>
-              <label className="field field-stack" style={{ marginTop: 12 }}>
+              <label className="field field-stack u-mt-12">
                 <span>取引先の登録番号（任意）</span>
                 <input
                   type="text"
@@ -672,7 +675,7 @@ export function ExpensesPage() {
                   placeholder="例: T1234567890123"
                 />
               </label>
-              <label className="field field-stack" style={{ marginTop: 12 }}>
+              <label className="field field-stack u-mt-12">
                 <span>事業利用率（%・空白でカテゴリ既定値）</span>
                 <input
                   type="text"
@@ -685,7 +688,7 @@ export function ExpensesPage() {
             </>
           )}
 
-          {formError && <p className="error" role="alert" style={{ marginTop: 12 }}>{formError}</p>}
+          {formError && <p className="error u-mt-12" role="alert">{formError}</p>}
 
       </EntryDrawer>}
 
@@ -726,4 +729,91 @@ export function ExpensesPage() {
       />
     </div>
   );
+}
+
+type AssetMethod = Exclude<keyof typeof METHODS, 'immediate_expense'>;
+interface Candidate {
+  expenseId: number; vendor: string | null; purpose: string | null; category: string;
+  spentAt: string; amountTaxIncluded: number; defaultMethod: AssetMethod;
+  options: { method: AssetMethod; available: boolean }[];
+}
+interface Guidance { sourceIds: string[]; sourcesCheckedOn: string; disclaimer: string }
+type Preview = Guidance & { candidate: Candidate | null };
+const promotionPath = (id: number) => '/api/expenses/'+id+'/asset-promotion';
+
+export function Sources({ data }: { data: Guidance }) {
+  return <p className="muted">出典 {data.sourceIds.join('・')}　確認日 {data.sourcesCheckedOn}<br />{data.disclaimer}</p>;
+}
+
+function Promotions({ year, revision, changed }: { year: string; revision: number; changed: () => void }) {
+  const [list, setList] = useState<Guidance & { candidates: Candidate[] }>();
+  const [preview, setPreview] = useState<Preview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let active = true;
+    setError(''); setList(undefined); setPreview(undefined);
+    api.get<Guidance & { candidates: Candidate[] }>('/api/fixed-assets/promotion-candidates?year='+year)
+      .then(data => { if (active) setList(data); })
+      .catch(e => { if (active) setError(toJapaneseError(e)); });
+    return () => { active = false; };
+  }, [year, revision]);
+  async function open(id: number) {
+    setError(''); setBusy(true); setNotice('');
+    try { setPreview(await api.get<Preview>(promotionPath(id))); }
+    catch (e) { setError(toJapaneseError(e)); }
+    finally { setBusy(false); }
+  }
+  return <section className="card">
+    <h2>{year}年の固定資産への昇格候補</h2>
+    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{error}</p>}
+    {(!list && !error || busy) && <p role="status">読み込み中…</p>}
+    {list && (!list.candidates.length ? <p>該当なし</p> : <>
+      <Sources data={list} />
+      {list.candidates.map(c => <p key={c.expenseId}>
+        {c.spentAt}　{c.vendor || c.category}　{c.purpose}　{formatYen(c.amountTaxIncluded)}　
+        <button className="btn" disabled={busy} onClick={()=>void open(c.expenseId)}>昇格内容を確認</button>
+      </p>)}
+    </>)}
+    {preview && <Drawer open title="固定資産への昇格" onClose={()=>{ if (!busy) setPreview(undefined); }}>
+      <Sources data={preview} />
+      {preview.candidate ? <PromotionForm candidate={preview.candidate} busy={busy} save={async body=>{
+        setBusy(true);
+        try {
+          await api.post(promotionPath(preview.candidate!.expenseId), body);
+          setPreview(undefined); setNotice('固定資産台帳に登録しました。'); changed();
+        } finally { setBusy(false); }
+      }} /> : <p>現在、この経費は昇格対象外です。</p>}
+    </Drawer>}
+  </section>;
+}
+
+export function PromotionForm({ candidate, busy, save }: {
+  candidate: Candidate; busy: boolean; save: (body: object) => Promise<void>;
+}) {
+  const [method, setMethod] = useState(candidate.defaultMethod);
+  const [error, setError] = useState('');
+  return <form onSubmit={e=>{
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setError('');
+    void save({ assetCode: form.get('assetCode'), name: form.get('name'), method,
+      ...(method === 'straight_line' ? { usefulLifeYears: Number(form.get('years')) } : {}) })
+      .catch(e=>setError(toJapaneseError(e)));
+  }}>
+    <p>取得・供用日 {candidate.spentAt}　{candidate.vendor}　{formatYen(candidate.amountTaxIncluded)}</p>
+    <fieldset className="ledger-fields" disabled={busy}>
+      <legend>資産台帳の登録内容</legend>
+      <label>資産コード<input required name="assetCode" defaultValue={'EXP-'+candidate.expenseId} /></label>
+      <label>資産名<input required name="name" defaultValue={candidate.purpose || candidate.category} /></label>
+      <label>償却方法<select value={method} onChange={e=>setMethod(e.target.value as AssetMethod)}>
+        {candidate.options.map(o=><option key={o.method} value={o.method} disabled={!o.available}>{METHODS[o.method]}{!o.available && '（対象外）'}</option>)}
+      </select></label>
+      {method==='straight_line' && <label>耐用年数（年）<input name="years" type="number" required min={1} /></label>}
+      <button className="btn primary">{busy ? '登録中…' : '固定資産に昇格'}</button>
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+  </form>;
 }

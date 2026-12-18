@@ -130,7 +130,7 @@ export function BackupPage() {
   };
 
   const failureNotice = failure && (
-    <div role="alert" className="error" style={{ overflowWrap: 'anywhere' }}>
+    <div role="alert" className="error u-overflow-wrap-anywhere">
       <p>{failure.message}</p>
       {failure.originalPreserved && <p>現在のデータは変更されていません。</p>}
       {failure.preRestorePath && <p>退避先　{failure.preRestorePath}</p>}
@@ -146,23 +146,23 @@ export function BackupPage() {
           {failureNotice}
         </dialog>
       )}
-      <fieldset disabled={blocked || pending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={blocked || pending} className="u-border-0 u-padding-0 u-margin-0 u-min-width-0">
         <h1>バックアップ管理</h1>
         {missing && <p role="status">{missingTarget}</p>}
         <p className="lead">暗号化バックアップの作成・復元テストを行います。</p>
 
-        <section className="card" style={{ borderColor: 'var(--danger)', borderWidth: 1 }}>
-          <h2 style={{ color: 'var(--danger)' }}>⚠️ 重要な注意事項</h2>
-          <p style={{ color: 'var(--text)', margin: '0 0 4px' }}>
+        <section className="card u-border-color-danger u-border-width-1">
+          <h2 className="u-color-danger">⚠️ 重要な注意事項</h2>
+          <p className="u-color-text u-margin-0-0-4">
             <b>パスフレーズは保存されません。忘れると復元できません。</b>
           </p>
-          <p style={{ color: 'var(--muted)', margin: 0, fontSize: 13 }}>
+          <p className="u-color-muted u-margin-0 u-fs-13">
             パスフレーズは安全な場所(パスワードマネージャー等)に必ず保管してください。
           </p>
         </section>
 
         {error && <p className="error">{error}</p>}
-        {msg && <p style={{ color: 'var(--accent-2)' }}>{msg}</p>}
+        {msg && <p className="u-color-accent-2">{msg}</p>}
 
         <section className="card">
           <h2 id="backup-create" tabIndex={-1}>バックアップ作成</h2>
@@ -180,7 +180,7 @@ export function BackupPage() {
             <span>メモ</span>
             <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="任意のメモ" />
           </label>
-          <button className="btn primary" style={{ marginTop: 8 }} onClick={() => void createBackup()}>
+          <button className="btn primary u-mt-8" onClick={() => void createBackup()}>
             バックアップ作成
           </button>
         </section>
@@ -189,10 +189,10 @@ export function BackupPage() {
           <h2>復元テスト</h2>
           <label className="field">
             <span>ファイルパス *</span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="u-d-flex u-gap-8">
               <input
                 type="text"
-                style={{ flex: 1 }}
+                className="u-flex-1"
                 value={restoreFilePath}
                 onChange={(e) => setRestoreFilePath(e.target.value)}
                 placeholder="/path/to/backup.sqlite.fwbak"
@@ -223,14 +223,7 @@ export function BackupPage() {
           </label>
           {restoreError && <p className="error">{restoreError}</p>}
           {restoreResult && (
-            <div style={{
-              marginTop: 8,
-              padding: '10px 14px',
-              borderRadius: 8,
-              background: restoreResult.success ? 'rgba(43,191,138,0.12)' : 'rgba(255,107,107,0.12)',
-              border: `1px solid ${restoreResult.success ? 'var(--accent-2)' : 'var(--danger)'}`,
-              color: restoreResult.success ? 'var(--accent-2)' : 'var(--danger)',
-            }}>
+            <div className={restoreResult.success ? 'restore-feedback success' : 'restore-feedback failure'}>
               {restoreResult.success ? '✓ 復元テスト成功' : '✗ 復元テスト失敗'}
               {restoreResult.success && restoreResult.restoredRowCounts?.attachment_files !== undefined && (
                 <span> ・証憑 {restoreResult.restoredRowCounts.attachment_files}件を検証</span>
@@ -238,13 +231,13 @@ export function BackupPage() {
               {!restoreResult.success && <span>　ファイルとパスフレーズを確認してください。</span>}
             </div>
           )}
-          <button className="btn" style={{ marginTop: 8 }} onClick={() => void runRestoreTest()}>
+          <button className="btn u-mt-8" onClick={() => void runRestoreTest()}>
             復元テスト実行
           </button>
         </section>
 
-        <section className="card" data-testid="restore-section" style={{ borderColor: 'var(--danger)' }}>
-          <h2 style={{ color: 'var(--danger)' }}>バックアップから復元</h2>
+        <section className="card u-border-color-danger" data-testid="restore-section">
+          <h2 className="u-color-danger">バックアップから復元</h2>
           {!desktop ? (
             <p data-testid="restore-unavailable">復元はデスクトップ版で利用できます。</p>
           ) : (
@@ -258,8 +251,8 @@ export function BackupPage() {
               </ul>
               {!outcome && <>
                 <label className="field" htmlFor="restore-path">バックアップファイル</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input id="restore-path" className="input" data-testid="restore-file-path" style={{ flex: 1, minWidth: 0 }}
+                <div className="u-d-flex u-gap-8">
+                  <input id="restore-path" className="input u-flex-1 u-min-width-0" data-testid="restore-file-path"
                     placeholder="ファイルの絶対パス" value={form.filePath}
                     onChange={e => setForm({ ...clearSecrets(form), filePath: e.target.value })} />
                   <button type="button" className="btn" onClick={() => {
@@ -289,7 +282,7 @@ export function BackupPage() {
               </>}
               {phase === 'failed' && failureNotice}
               {outcome && (
-                <div role="status" style={{ overflowWrap: 'anywhere' }}>
+                <div role="status" className="u-overflow-wrap-anywhere">
                   <p>復元が完了しました。主要テーブルの合計 {Object.values(outcome.rowCounts).reduce((a, b) => a + b, 0)}件
                     ／ 証憑 {outcome.attachmentCount === null ? '対象外' : outcome.attachmentCount + '件'}</p>
                   <p>退避先　{outcome.preRestore.filePath}</p>
@@ -303,8 +296,8 @@ export function BackupPage() {
         <section className="card">
           <h2>バックアップ履歴</h2>
           {isTauriDesktop() && <Link to="/attachments">保存中の証憑の整合性を確認</Link>}
-          {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
-          {!loading && backups.length === 0 && <p style={{ color: 'var(--muted)' }}>バックアップがありません。</p>}
+          {loading && <p className="u-color-muted">読み込み中…</p>}
+          {!loading && backups.length === 0 && <p className="u-color-muted">バックアップがありません。</p>}
           {backups.length > 0 && (
             <table className="data-table">
               <thead>
@@ -321,7 +314,7 @@ export function BackupPage() {
                   <tr key={b.id ?? i} id={'backupId-' + b.id} tabIndex={-1}>
                     <td>{backupKindLabel(b.kind)}</td>
                     <td>{String(b.createdAt ?? '—')}</td>
-                    <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{String(b.filePath ?? '—')}</td>
+                    <td className="u-font-family-monospace u-fs-12">{String(b.filePath ?? '—')}</td>
                     <td>{b.formatVersion === 2 ? `${b.attachmentCount ?? 0}件` : '—'}</td>
                     <td>{String(b.note ?? '—')}</td>
                   </tr>

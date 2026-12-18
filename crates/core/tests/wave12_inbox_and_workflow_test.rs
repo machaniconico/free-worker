@@ -473,13 +473,17 @@ fn sjis(s: &str) -> Vec<u8> {
 
 #[test]
 fn migrate_registers_0021_as_21st_and_second_run_is_noop() {
-    assert_eq!(MIGRATION_COUNT, 21);
+    assert!(MIGRATION_COUNT >= 21, "MIGRATION_COUNT={MIGRATION_COUNT}");
     let mut c = Connection::open_in_memory().unwrap();
     let first = serde_json::to_value(migrate(&mut c).expect("migrate")).unwrap();
     let applied = first["applied"].as_array().unwrap();
-    assert_eq!(applied.len(), 21, "{first}");
+    assert_eq!(applied.len() as i64, MIGRATION_COUNT, "{first}");
     assert!(applied.iter().any(|v| v.as_str().unwrap().starts_with("0021_attachment_inbox")), "{first}");
-    assert_eq!(count(&c, "SELECT COUNT(*) FROM schema_migrations"), 21);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM schema_migrations"), MIGRATION_COUNT);
+    assert_eq!(
+        count(&c, "SELECT COUNT(*) FROM schema_migrations WHERE name LIKE '0021_attachment_inbox%'"),
+        1
+    );
     let second = serde_json::to_value(migrate(&mut c).expect("migrate again")).unwrap();
     assert!(second["applied"].as_array().unwrap().is_empty(), "{second}");
     for t in ["attachment_inbox", "form_drafts", "idempotency_keys", "pending_deletions"] {

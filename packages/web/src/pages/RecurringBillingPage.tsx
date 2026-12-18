@@ -225,7 +225,7 @@ export function RecurringBillingPage() {
       <h1>定期請求管理</h1>
       <p className="lead">顧客の継続契約(月額・年額)を登録し、期日到来分の注文を自動生成します。</p>
 
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 16, flexWrap: 'wrap' }}>
+      <div className="u-d-flex u-gap-12 u-align-items-center u-mt-16 u-wrap">
         <button className="btn" onClick={openCreate}>+ 定期請求追加</button>
         <button
           className="btn primary"
@@ -237,16 +237,16 @@ export function RecurringBillingPage() {
       </div>
 
       {runMsg && (
-        <p style={{ color: 'var(--accent-2)', marginTop: 8, fontSize: 14 }}>{runMsg}</p>
+        <p className="u-color-accent-2 u-mt-8 u-fs-14">{runMsg}</p>
       )}
-      {runError && <p className="error" style={{ marginTop: 8 }}>{runError}</p>}
-      {error && <p className="error" style={{ marginTop: 8 }}>{error}</p>}
+      {runError && <p className="error u-mt-8">{runError}</p>}
+      {error && <p className="error u-mt-8">{error}</p>}
       {missing && <p role="status">{missingTarget}</p>}
-      {loading && <p style={{ color: 'var(--muted)', marginTop: 8 }}>読み込み中…</p>}
+      {loading && <p className="u-color-muted u-mt-8">読み込み中…</p>}
 
       {/* ── 作成/編集フォーム ── */}
       {formOpen && (
-        <section className="card" style={{ marginTop: 16 }}>
+        <section className="card u-mt-16">
           <h2>{editId ? '定期請求編集' : '定期請求追加'}</h2>
           <form onSubmit={(ev) => void handleSubmit(ev)}>
             <div className="field">
@@ -344,29 +344,19 @@ export function RecurringBillingPage() {
                 ))}
               </select>
             </div>
-            <div className="field" style={{ alignItems: 'flex-start' }}>
-              <span style={{ paddingTop: 6 }}>備考</span>
+            <div className="field u-align-items-flex-start">
+              <span className="u-padding-top-6">備考</span>
               <textarea
                 value={formNote}
                 onChange={(e) => setFormNote(e.target.value)}
                 placeholder="任意"
                 rows={2}
-                style={{
-                  flex: 1,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--panel-2)',
-                  color: 'var(--text)',
-                  resize: 'vertical',
-                  fontFamily: 'inherit',
-                  fontSize: 14,
-                }}
+                className="u-flex-1 u-padding-8-10 u-radius-m u-bordered u-inset u-color-text u-resize-vertical u-font-family-inherit u-fs-14"
               />
             </div>
 
             {formError && <p className="error">{formError}</p>}
-            <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <div className="u-d-flex u-gap-8 u-mt-12">
               <button type="submit" className="btn" disabled={formLoading}>
                 {formLoading ? '送信中…' : editId ? '更新' : '登録'}
               </button>
@@ -382,7 +372,7 @@ export function RecurringBillingPage() {
       <section className="card">
         <h2>定期請求一覧</h2>
         {!loading && billings.length === 0 && (
-          <p style={{ color: 'var(--muted)' }}>定期請求が登録されていません。</p>
+          <p className="u-color-muted">定期請求が登録されていません。</p>
         )}
         {billings.length > 0 && (
           <table className="data-table">
@@ -402,7 +392,7 @@ export function RecurringBillingPage() {
             <tbody>
               {billings.map((b) => (
                 <tr key={b.id} id={'recurringBillingId-' + b.id} tabIndex={-1}>
-                  <td style={{ fontWeight: 500 }}>{b.planName}</td>
+                  <td className="u-fw-500">{b.planName}</td>
                   <td>{b.productId}</td>
                   <td>{b.customerId ?? '—'}</td>
                   <td>{fmtYen(b.amountTaxIncluded)}</td>
@@ -415,19 +405,12 @@ export function RecurringBillingPage() {
                     </span>
                   </td>
                   <td>
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="u-d-flex u-gap-4 u-wrap u-align-items-center">
                       <select
                         value={b.status}
                         disabled={statusLoading[b.id]}
                         onChange={(e) => void handleStatusChange(b.id, e.target.value as RecurringBillingStatus)}
-                        style={{
-                          padding: '3px 6px',
-                          borderRadius: 6,
-                          border: '1px solid var(--border)',
-                          background: 'var(--panel-2)',
-                          color: 'var(--text)',
-                          fontSize: 12,
-                        }}
+                        className="u-padding-3-6 u-radius-s u-bordered u-inset u-color-text u-fs-12"
                       >
                         {(Object.keys(STATUS_LABELS) as RecurringBillingStatus[]).map((s) => (
                           <option key={s} value={s}>{STATUS_LABELS[s]}</option>
@@ -435,16 +418,14 @@ export function RecurringBillingPage() {
                       </select>
 
                       <button
-                        className="btn"
-                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        className="btn u-fs-12 u-padding-4-10"
                         onClick={() => openEdit(b)}
                       >
                         編集
                       </button>
 
                       <button
-                        className="btn"
-                        style={{ fontSize: 12, padding: '4px 10px', color: 'var(--danger)' }}
+                        className="btn u-fs-12 u-padding-4-10 u-color-danger"
                         onClick={() => void handleDelete(b.id, b.planName)}
                       >
                         削除
@@ -452,7 +433,7 @@ export function RecurringBillingPage() {
                     </div>
 
                     {actionError[b.id] && (
-                      <p className="error" style={{ fontSize: 12, margin: '4px 0 0' }}>
+                      <p className="error u-fs-12 u-margin-4-0-0">
                         {actionError[b.id]}
                       </p>
                     )}

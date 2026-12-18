@@ -226,11 +226,11 @@ function DesktopAttachments() {
                 return (
                   <tr key={row.id} id={'attachmentId-' + row.id} tabIndex={-1}>
                     <td>{row.label ?? row.originalFilename ?? `証憑 ${row.id}`}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{row.transactionDate ?? '—'}</td>
+                    <td className="u-white-space-nowrap">{row.transactionDate ?? '—'}</td>
                     <td className="num">{row.amountTaxIncluded != null ? formatYen(row.amountTaxIncluded) : '—'}</td>
                     <td>{row.counterparty ?? '—'}</td>
                     <td>
-                      <div className="actions" style={{ gap: 4 }}>
+                      <div className="actions u-gap-4">
                         <Link className="btn sm primary" to={`/expenses?${prefill.toString()}`}>経費を作成</Link>
                         <button className="btn sm" type="button" disabled={busy || !row.managed}
                           onClick={() => void run(async () => {

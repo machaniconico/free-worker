@@ -15,6 +15,14 @@ use crate::util::dates::validate_exact_iso_date;
 use crate::util::money::{apply_bps, RoundMode, BPS_DENOM};
 use crate::util::validate::{deserialize_patch, nullable_text, require_text};
 
+pub(crate) mod promotion;
+const IMMEDIATE_EXPENSE_EXCLUSIVE_MAX_YEN: i64 = 100_000;
+const LUMP_SUM_EXCLUSIVE_MAX_YEN: i64 = 200_000;
+
+fn lump_sum_eligible(cost: i64) -> bool {
+    (IMMEDIATE_EXPENSE_EXCLUSIVE_MAX_YEN..LUMP_SUM_EXCLUSIVE_MAX_YEN).contains(&cost)
+}
+
 const ENTITY: &str = "fixed_assets";
 const MODERN_STRAIGHT_LINE_START: &str = "2007-04-01";
 
@@ -264,6 +272,8 @@ pub fn get(conn: &Connection, id: i64) -> CoreResult<Option<FixedAsset>> {
 struct ResolvedAssetRules {
     assets: AssetRules,
     pack_id: String,
+    version: String,
+    checked_on: String,
     projected: bool,
 }
 
@@ -274,6 +284,8 @@ fn asset_rules(conn: &Connection, year: i32) -> CoreResult<ResolvedAssetRules> {
             Ok(ResolvedAssetRules {
                 assets: rules.assets,
                 pack_id: resolved.pack.pack_id,
+                version: resolved.pack.version,
+                checked_on: resolved.pack.checked_on,
                 projected: false,
             })
         }
@@ -293,6 +305,8 @@ fn asset_rules(conn: &Connection, year: i32) -> CoreResult<ResolvedAssetRules> {
             Ok(ResolvedAssetRules {
                 assets: rules.assets,
                 pack_id: pack.pack_id,
+                version: pack.version,
+                checked_on: pack.checked_on,
                 projected: true,
             })
         }
@@ -384,12 +398,12 @@ fn validate_details(
     }
 
     match value.method {
-        DepreciationMethod::ImmediateExpense if value.cost_tax_included >= 100_000 => {
+        DepreciationMethod::ImmediateExpense if value.cost_tax_included >= IMMEDIATE_EXPENSE_EXCLUSIVE_MAX_YEN => {
             return Err(CoreError::validation(
                 "即時経費の取得価額は10万円未満です。",
             ));
         }
-        DepreciationMethod::LumpSum3y if !(100_000..200_000).contains(&value.cost_tax_included) => {
+        DepreciationMethod::LumpSum3y if !lump_sum_eligible(value.cost_tax_included) => {
             return Err(CoreError::validation(
                 "一括償却の取得価額は10万円以上20万円未満です。",
             ));
@@ -398,45 +412,8 @@ fn validate_details(
             return Err(CoreError::validation("定額法には耐用年数が必要です。"));
         }
         DepreciationMethod::BlueSmallAsset if !blue_purchase_unchanged => {
-            let profile = list_profiles(conn)?.into_iter().next();
-            if !profile
-                .as_ref()
-                .is_some_and(|profile| profile.blue_return_enabled)
-            {
-                return Err(CoreError::validation(
-                    "少額減価償却資産の特例には青色申告の設定が必要です。",
-                ));
-            }
-            let rules = asset_rules(conn, service.year())?;
-            let day = value.acquisition_date.as_str();
-            let term = rules
-                .assets
-                .small_asset_special
-                .iter()
-                .find(|term| {
-                    term.effective_from.as_str() <= day && day <= term.effective_until.as_str()
-                })
-                .ok_or_else(|| {
-                    CoreError::validation("取得日が少額減価償却資産の特例の期間外です。")
-                })?;
-            if !(100_000..term.exclusive_max_cost_yen).contains(&value.cost_tax_included) {
-                return Err(CoreError::validation(format!(
-                    "取得日の特例対象は10万円以上{}円未満です。",
-                    term.exclusive_max_cost_yen
-                )));
-            }
-            let cap = opening_cap(profile.as_ref(), service.year(), term.annual_cap_yen)?;
-            let used = blue_cost_used(conn, service.year(), id)?;
-            if i128::from(used) + i128::from(value.cost_tax_included) > i128::from(cap) {
-                return Err(CoreError::conflict(
-                    "asset_annual_cap_exceeded",
-                    format!(
-                        "{}年分の少額減価償却資産の上限{}円を超えます。",
-                        service.year(),
-                        cap
-                    ),
-                ));
-            }
+            let limits = promotion::Limits::load(conn, service.year(), id)?;
+            limits.check(&value.acquisition_date, value.cost_tax_included)?;
         }
         _ => {}
     }
@@ -524,9 +501,15 @@ fn guard_asset(
 
 pub fn create(conn: &mut Connection, input: AssetPatch, actor: &str) -> CoreResult<FixedAsset> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let created = create_in_tx(&tx, input, actor)?;
+    tx.commit()?;
+    Ok(created)
+}
+
+fn create_in_tx(tx: &Connection, input: AssetPatch, actor: &str) -> CoreResult<FixedAsset> {
     let row = input.resolve(None)?;
-    validate_details(&tx, &row, None)?;
-    guard_asset(&tx, actor, None, None, Some(&row))?;
+    validate_details(tx, &row, None)?;
+    guard_asset(tx, actor, None, None, Some(&row))?;
     tx.execute(
         "INSERT INTO fixed_assets
          (asset_code, name, category, asset_kind, acquisition_date, in_service_date, cost_tax_included,
@@ -539,10 +522,10 @@ pub fn create(conn: &mut Connection, input: AssetPatch, actor: &str) -> CoreResu
             row.disposal_proceeds, row.depreciable_asset_tax_flag, row.expense_id, row.attachment_id, row.note],
     )?;
     let id = tx.last_insert_rowid();
-    let created = get(&tx, id)?
+    let created = get(tx, id)?
         .ok_or_else(|| CoreError::Internal("固定資産を保存できませんでした。".into()))?;
     write_audit::<(), _>(
-        &tx,
+        tx,
         actor,
         "create",
         ENTITY,
@@ -550,7 +533,6 @@ pub fn create(conn: &mut Connection, input: AssetPatch, actor: &str) -> CoreResu
         None,
         Some(&created),
     )?;
-    tx.commit()?;
     Ok(created)
 }
 

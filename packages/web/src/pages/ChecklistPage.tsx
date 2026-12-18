@@ -91,7 +91,7 @@ export function ChecklistPage() {
         <>
 
           {error && <p className="error">{error}</p>}
-          {loading && <p style={{ color: 'var(--muted)' }}>読み込み中…</p>}
+          {loading && <p className="u-color-muted">読み込み中…</p>}
 
           {Object.entries(byCategory).map(([cat, catItems]) => (
             <section className="card" key={cat}>
@@ -111,14 +111,14 @@ export function ChecklistPage() {
                     <tr key={item.id} id={'obligationId-' + item.id} tabIndex={-1}>
                       <td>
                         <div>{item.title}</div>
-                        {item.description && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{item.description}</div>}
+                        {item.description && <div className="u-fs-12 u-color-muted u-mt-2">{item.description}</div>}
                       </td>
                       <td>
                         {item.dueDate && (
                           <span>
                             {item.dueDate}
                             {item.dueStatus && (
-                              <span className={dueStatusClass(item.dueStatus)} style={{ marginLeft: 6 }}>
+                              <span className={(dueStatusClass(item.dueStatus)) + ' u-ml-6'}>
                                 {item.dueStatus === 'overdue' ? '超過' : '間近'}
                               </span>
                             )}
@@ -126,12 +126,12 @@ export function ChecklistPage() {
                         )}
                       </td>
                       <td><span className={statusClass(item.status)}>{STATUS_LABELS[item.status] ?? item.status}</span></td>
-                      <td style={{ fontSize: 12, color: 'var(--muted)' }}>{item.sourceId ?? '—'}</td>
+                      <td className="u-fs-12 u-color-muted">{item.sourceId ?? '—'}</td>
                       <td>
                         <select
                           value={item.status}
                           onChange={(e) => void changeStatus(item.id, e.target.value)}
-                          style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--panel-2)', color: 'var(--text)', fontSize: 13 }}
+                          className="u-padding-4-8 u-radius-s u-bordered u-inset u-color-text u-fs-13"
                         >
                           {Object.entries(STATUS_LABELS).map(([v, l]) => (
                             <option key={v} value={v}>{l}</option>
@@ -147,7 +147,7 @@ export function ChecklistPage() {
 
           {!loading && items.length === 0 && !error && (
             <section className="card">
-              <p style={{ color: 'var(--muted)' }}>チェックリスト項目がありません。</p>
+              <p className="u-color-muted">チェックリスト項目がありません。</p>
             </section>
           )}
         </>

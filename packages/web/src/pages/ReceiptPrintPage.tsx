@@ -148,7 +148,7 @@ export function DocumentPrintPage({ kind }: { kind: PrintKind }) {
   return (
     <div className="invoice-wrap">
       <section className="invoice-screen-header" aria-label={title + 'の操作'}>
-        {!issued && <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+        {!issued && <div className="u-d-flex u-gap-16 u-wrap">
           <label className="field">
             <span>交付方法</span>
             <select disabled={busy} value={channel} onChange={(event) => setChannel(event.target.value as DeliveryChannel)}>
@@ -162,7 +162,7 @@ export function DocumentPrintPage({ kind }: { kind: PrintKind }) {
               onChange={(event) => setIssuedOn(event.target.value)} />
           </label>
         </div>}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="u-d-flex u-gap-8 u-wrap">
           {issued && <button type="button" className="btn primary" disabled={busy}
             onClick={() => void run(api.printCurrentView)}>印刷 / PDF保存</button>}
           {!issued && draft?.issuedHistory &&

@@ -311,6 +311,7 @@ pub(crate) fn route(
     check_parent(&tx, key)?;
     let old = period(&tx, key)?;
     let mut warnings = vec![];
+    let mut applied = None;
     if let Some(r) = why {
         check_reopen(&old, sha.is_some())?;
         reopen(&tx, key, "manual", &r, sha.as_deref())?;
@@ -326,9 +327,10 @@ pub(crate) fn route(
         let hard = match req.mode.as_deref() {
             Some("hard") => true,
             Some("soft") => false,
-            None => k == "year",
+            None => k == "year" || month_mode(&tx)? == "hard",
             _ => return Err(invalid("invalid_payload")),
         };
+        applied = Some((hard, req.mode.is_some()));
         let status = if hard { "hard_locked" } else { "soft_closed" };
         if old["status"] == status {
             return Err(conflict("period_already_closed"));
@@ -353,6 +355,10 @@ pub(crate) fn route(
         )?;
     }
     let mut out = period(&tx, key)?;
+    if let Some((hard, explicit)) = applied {
+        out["appliedMode"] = json!(if hard { "hard" } else { "soft" });
+        out["modeSource"] = json!(if explicit { "explicit" } else { "default_policy" });
+    }
     out["warnings"] = json!(warnings);
     write_audit(
         &tx,
@@ -365,4 +371,41 @@ pub(crate) fn route(
     )?;
     tx.commit()?;
     Ok(ApiResponse::ok(out))
+}
+
+const MONTH_MODE: &str = "closing.month_default_mode";
+
+fn month_mode(c: &Connection) -> CoreResult<&'static str> {
+    Ok(if crate::settings::get_setting(c, MONTH_MODE)?.as_deref() == Some("hard") {
+        "hard"
+    } else {
+        "soft"
+    })
+}
+
+pub(crate) fn policy(c: &Connection) -> CoreResult<Value> {
+    Ok(json!({"monthDefaultMode":month_mode(c)?, "yearDefaultMode":"hard"}))
+}
+
+pub(crate) fn set_policy(c: &mut Connection, body: Value, actor: &str) -> CoreResult<Value> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Policy {
+        month_default_mode: String,
+    }
+    let req: Policy = input(body)?;
+    let mode = req.month_default_mode.as_str();
+    if !matches!(mode, "soft" | "hard") {
+        return Err(invalid("invalid_payload"));
+    }
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let before = policy(&tx)?;
+    let after = json!({"monthDefaultMode":mode, "yearDefaultMode":"hard"});
+    if before != after {
+        crate::settings::set_setting(&tx, MONTH_MODE, mode)?;
+        write_audit(&tx, actor, "update", "app_setting", Some(MONTH_MODE.into()),
+            Some(&before), Some(&after))?;
+    }
+    tx.commit()?;
+    Ok(after)
 }

@@ -28,6 +28,9 @@ pub struct OutstandingOrder {
     pub days_outstanding: i64,
     pub bucket: String,
     pub payment_status: String,
+    pub followup_count: i64,
+    pub last_contacted_on: Option<String>,
+    pub next_follow_up_on: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +80,7 @@ pub fn accounts_receivable_aging(
         })
         .collect();
 
+    let mut current = super::ar_followups::current(conn)?;
     let mut orders = vec![];
     let mut total_amount = 0i128;
     for r in receivables::list(conn, day, ReceivableScope::All)? {
@@ -100,7 +104,11 @@ pub fn accounts_receivable_aging(
         buckets[idx].count += 1;
         buckets[idx].amount = yen_total(i128::from(buckets[idx].amount) + i128::from(amount))?;
         total_amount += i128::from(amount);
+        let contact = current.remove(&id).unwrap_or_default();
         orders.push(OutstandingOrder {
+            followup_count: contact.count,
+            last_contacted_on: contact.last,
+            next_follow_up_on: contact.next,
             id,
             order_no,
             ordered_at,

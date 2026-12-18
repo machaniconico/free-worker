@@ -1030,6 +1030,7 @@ fn forecast(
         &start,
         &end,
     )?;
+    entries.extend(super::fixed_costs::entries(conn, &start, &end)?);
     let overriding_schedules = schedules.iter().filter(|plan| {
         plan.status == "planned"
             && plan
@@ -1150,9 +1151,6 @@ fn find_cash_shortage(
     liquidity: &Liquidity,
     today: NaiveDate,
 ) -> CoreResult<Option<CashShortage>> {
-    if liquidity.account_ids.is_empty() {
-        return Ok(None);
-    }
     let today_str = format_iso_date(today);
     let last = format_iso_date(today + chrono::Duration::days(60));
     let buffer = i128::from(liquidity.safety_buffer);
@@ -1188,6 +1186,16 @@ pub fn summary(
     months: i32,
     as_of: Option<&str>,
 ) -> CoreResult<CashflowSummary> {
+    summary_with_cash(conn, from_month, months, as_of, None)
+}
+
+pub(crate) fn summary_with_cash(
+    conn: &Connection,
+    from_month: Option<&str>,
+    months: i32,
+    as_of: Option<&str>,
+    cash_on_hand: Option<i64>,
+) -> CoreResult<CashflowSummary> {
     if !(1..=120).contains(&months) {
         return Err(CoreError::validation(
             "表示期間は1〜120か月で指定してください。",
@@ -1203,10 +1211,16 @@ pub fn summary(
     parse_date(&first)?;
     let last = add_months(&first, months)?;
     let horizon = validate_exact_iso_date(&last)?.max(today + chrono::Duration::days(61));
-    let liquidity = liquidity(conn, &as_of)?;
+    let mut liquidity = liquidity(conn, &as_of)?;
+    // An explicit snapshot can supply a starting balance when there are no usable accounts.
+    if liquidity.account_ids.is_empty() {
+        if let Some(cash) = cash_on_hand {
+            liquidity.balance = cash;
+        }
+    }
     let forecast = forecast(conn, &liquidity, today, horizon)?;
     let future = aggregate_by_month(&forecast.entries);
-    let has_balance = !liquidity.account_ids.is_empty();
+    let has_balance = cash_on_hand.is_some() || !liquidity.account_ids.is_empty();
     let zero = Movements::default();
     let mut balance = i128::from(liquidity.balance);
     for movement in future.range(..from.as_str()).map(|(_, movement)| movement) {
@@ -1278,7 +1292,11 @@ pub fn summary(
     if forecast.entries.iter().any(|entry| entry.amount.is_none()) {
         warnings.push("金額が未確定の納税期限は一覧に表示し、残高計算には含めていません。住民税や国保の金額と期限は通知書から出金予定に登録してください。");
     }
-    let cash_shortage = find_cash_shortage(&forecast.entries, &liquidity, today)?;
+    let cash_shortage = if has_balance {
+        find_cash_shortage(&forecast.entries, &liquidity, today)?
+    } else {
+        None
+    };
     Ok(CashflowSummary {
         as_of,
         from,
@@ -1340,4 +1358,8 @@ pub fn shortage_alert(conn: &Connection, day: &str) -> CoreResult<Option<AgendaA
         due_date: Some(shortage.date),
         reference,
     }))
+}
+
+pub(super) fn safety_buffer(c: &Connection, as_of: &str) -> CoreResult<i64> {
+    Ok(liquidity(c, as_of)?.safety_buffer)
 }

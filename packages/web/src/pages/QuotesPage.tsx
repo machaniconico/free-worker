@@ -393,13 +393,13 @@ export function QuotesPage() {
                 {quotes.map((q) => (
                   <tr key={q.id}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{q.quoteNo}</div>
+                      <div className="u-fw-600">{q.quoteNo}</div>
                       {q.customerId != null && customerMap.get(String(q.customerId)) && (
-                        <div className="muted" style={{ fontSize: 12 }}>{customerMap.get(String(q.customerId))}</div>
+                        <div className="muted u-fs-12">{customerMap.get(String(q.customerId))}</div>
                       )}
                     </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{q.issuedAt}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{q.validUntil ?? '—'}</td>
+                    <td className="u-white-space-nowrap">{q.issuedAt}</td>
+                    <td className="u-white-space-nowrap">{q.validUntil ?? '—'}</td>
                     <td>
                       <span className={STATUS_BADGE[q.status] ?? 'badge badge-default'}>
                         {STATUS_LABELS[q.status] ?? q.status}
@@ -407,11 +407,10 @@ export function QuotesPage() {
                     </td>
                     <td className="num">{formatYen(q.subtotalTaxIncluded)}</td>
                     <td>
-                      <div className="actions" style={{ gap: 4 }}>
+                      <div className="actions u-gap-4">
                         <select
                           aria-label={`${q.quoteNo} の状態`}
-                          className="input"
-                          style={{ padding: '4px 6px', fontSize: 12, flex: 'none', width: 'auto' }}
+                          className="input u-padding-4-6 u-fs-12 u-flex-none u-width-auto"
                           value={q.status}
                           disabled={statusLoading[q.id]}
                           onChange={(e) => void handleStatusChange(q.id, e.target.value as QuoteStatus)}
@@ -438,13 +437,13 @@ export function QuotesPage() {
                         </button>
                       </div>
                       {convertMsg[q.id] && (
-                        <div className="saved" style={{ marginTop: 4, fontSize: 12 }}>
+                        <div className="saved u-mt-4 u-fs-12">
                           {convertMsg[q.id]!.text}{' '}
                           <Link to="/sales">売上・請求を開く →</Link>
                         </div>
                       )}
                       {actionError[q.id] && (
-                        <div className="error" style={{ marginTop: 4, fontSize: 12 }}>{actionError[q.id]}</div>
+                        <div className="error u-mt-4 u-fs-12">{actionError[q.id]}</div>
                       )}
                     </td>
                   </tr>
@@ -499,7 +498,7 @@ export function QuotesPage() {
             </label>
           </div>
 
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>顧客（任意）</span>
             <select value={formCustomerId} onChange={(e) => setFormCustomerId(e.target.value)}>
               <option value="">指定なし</option>
@@ -509,22 +508,22 @@ export function QuotesPage() {
             </select>
           </label>
 
-          <label className="field field-stack" style={{ marginTop: 12 }}>
+          <label className="field field-stack u-mt-12">
             <span>備考</span>
             <textarea value={formNote} onChange={(e) => setFormNote(e.target.value)} rows={2} placeholder="任意" />
           </label>
 
-          <div style={{ marginTop: 16 }}>
+          <div className="u-mt-16">
             <div className="card-header">
               <h3>明細行</h3>
               <button type="button" className="btn sm" onClick={addFormItem}>+ 行追加</button>
             </div>
             {hasUnlinkedItem && (
-              <p className="muted" style={{ margin: '0 0 8px', color: 'var(--warn)' }}>
+              <p className="muted u-margin-0-0-8 u-color-warn">
                 ※ 商品未選択の自由記述行を含む見積書は「注文へ変換」できません。
               </p>
             )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="u-d-flex u-flex-direction-column u-gap-10">
               {formItems.map((it, idx) => {
                 const qty = parseNonNegativeInt(it.quantity) ?? 0;
                 const unit = parseNonNegativeInt(it.unitPriceTaxIncluded) ?? 0;
@@ -532,12 +531,7 @@ export function QuotesPage() {
                 return (
                   <div
                     key={idx}
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--panel-2)',
-                    }}
+                    className="u-padding-10 u-radius-m u-bordered u-inset"
                   >
                     <div className="form-grid">
                       <label className="field field-stack">
@@ -582,7 +576,7 @@ export function QuotesPage() {
                       </label>
                       <TaxRateField value={it.taxRateBps} change={v => updateFormItem(idx, 'taxRateBps', v)} />
                     </div>
-                    <div className="actions" style={{ justifyContent: 'space-between', marginTop: 8 }}>
+                    <div className="actions u-justify-content-space-between u-mt-8">
                       <span className="muted">小計: <strong className="num">{formatYen(sub)}</strong></span>
                       <button
                         type="button"
@@ -597,15 +591,15 @@ export function QuotesPage() {
                 );
               })}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+            <div className="u-d-flex u-justify-content-space-between u-mt-12 u-padding-top-10 u-rule-top">
               <span className="muted">税込合計（クライアント表示）</span>
-              <strong className="num" style={{ fontSize: 16 }}>{formatYen(clientTotal)}</strong>
+              <strong className="num u-fs-16">{formatYen(clientTotal)}</strong>
             </div>
           </div>
 
-          {formError && <p className="error" role="alert" style={{ marginTop: 12 }}>{formError}</p>}
+          {formError && <p className="error u-mt-12" role="alert">{formError}</p>}
 
-          <div className="actions" style={{ marginTop: 18 }}>
+          <div className="actions u-mt-18">
             <button type="submit" className="btn primary" disabled={formLoading}>
               {formLoading ? '保存中…' : editId ? '更新する (Ctrl+Enter)' : '登録する (Ctrl+Enter)'}
             </button>

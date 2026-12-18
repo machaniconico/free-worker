@@ -56,7 +56,7 @@ interface DepreciableTax {
 }
 
 const KINDS: Record<AssetKind, string> = { tangible: '有形資産', software: 'ソフトウェア', vehicle: '自動車等' };
-const METHODS: Record<Method, string> = {
+export const METHODS: Record<Method, string> = {
   immediate_expense: '即時経費', lump_sum_3y: '一括償却（3年）', blue_small_asset: '青色・少額資産特例', straight_line: '定額法',
 };
 const PATH = '/api/fixed-assets';
@@ -211,14 +211,14 @@ export function FixedAssetsPage() {
   return (
     <div>
       <h1>固定資産</h1>
-      <div role="tablist" aria-label="固定資産" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div role="tablist" aria-label="固定資産" className="u-d-flex u-gap-8 u-wrap">
         {(Object.keys(TABS) as AssetTab[]).map((key) => <button type="button" role="tab" key={key}
           id={'assets-tab-' + key} aria-controls={'assets-panel-' + key} aria-selected={key === tab}
           className={key === tab ? 'btn primary' : 'btn'} disabled={busy}
           onClick={() => { setTab(key); setError(''); }}>{TABS[key]}</button>)}
       </div>
       {tab !== 'assets' && <label className="field">
-        <span>対象年</span><input type="text" inputMode="numeric" maxLength={4} style={{ maxWidth: 120 }} value={year} onChange={(event) => setYear(event.target.value)} />
+        <span>対象年</span><input type="text" inputMode="numeric" maxLength={4} className="u-max-width-120" value={year} onChange={(event) => setYear(event.target.value)} />
       </label>}
       {error && <p className="error" role="alert">{error}</p>}
       {loading && <p role="status">読み込み中…</p>}
@@ -227,7 +227,7 @@ export function FixedAssetsPage() {
           <section className="card">
             <button className="btn primary" type="button" disabled={busy} onClick={() => setEditor({ id: null, form: initialForm() })}>資産を登録</button>
             {!loading && assets.length === 0 && <p>登録した資産はありません。</p>}
-            {assets.length > 0 && <div style={{ overflowX: 'auto' }}><table className="data-table">
+            {assets.length > 0 && <div className="u-overflow-x-auto"><table className="data-table">
               <thead><tr><th>資産</th><th>事業供用日</th><th>取得価額（税込）</th><th>償却方法</th><th>操作</th></tr></thead>
               <tbody>{assets.map((asset) => <tr key={asset.id}>
                 <td>{asset.assetCode} {asset.name}<br /><small>{KINDS[asset.assetKind]}・{asset.category}</small></td>
@@ -283,7 +283,7 @@ function AssetEditor({ editing, busy, form, change, save, cancel }: EditorProps)
   return <section className="card">
     <h2>{editing ? '資産の編集' : '資産の登録'}</h2>
     <form onSubmit={(event) => { event.preventDefault(); save(); }}>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
+      <fieldset disabled={busy} className="u-border-0 u-padding-0 u-margin-0">
         {field('assetCode', '資産コード', true)}
         {field('name', '資産名', true)}
         {field('category', '区分', true)}
@@ -353,7 +353,7 @@ function DepreciationTable({ value }: { value: Depreciation }) {
       <li><span>少額資産特例の使用額 / 年間上限</span><b>{yen(value.blueSmallAssetUsed)} / {yen(value.blueSmallAssetAnnualCap)}</b></li>
     </ul>
     {value.warnings.length > 0 && <ul>{value.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-    {value.rows.length > 0 ? <div style={{ overflowX: 'auto' }}><table className="data-table">
+    {value.rows.length > 0 ? <div className="u-overflow-x-auto"><table className="data-table">
       <thead><tr><th>資産</th><th>方法</th><th>期間</th><th>期首・取得時簿価</th><th>償却額</th><th>事業分</th><th>償却後簿価</th></tr></thead>
       <tbody>{value.rows.map((row) => <tr key={row.assetId}>
         <td>{row.assetCode} {row.name}
@@ -371,7 +371,7 @@ function DepreciableTaxTable({ value }: { value: DepreciableTax }) {
     <p>{value.guidance}</p>
     <ul className="kv"><li><span>評価額の概算合計</span><b>{yen(value.estimatedAssessedTotal)}</b></li></ul>
     {value.warnings.length > 0 && <ul>{value.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-    {value.rows.length > 0 ? <div style={{ overflowX: 'auto' }}><table className="data-table">
+    {value.rows.length > 0 ? <div className="u-overflow-x-auto"><table className="data-table">
       <thead><tr><th>資産</th><th>取得日</th><th>取得価額</th><th>評価額（概算）</th></tr></thead>
       <tbody>{value.rows.map((row) => <tr key={row.assetId}>
         <td>{row.assetCode} {row.name}</td><td>{row.acquisitionDate}</td><td>{yen(row.costTaxIncluded)}</td><td>{yen(row.estimatedAssessedValue)}</td>

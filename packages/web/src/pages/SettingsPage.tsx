@@ -1,3 +1,4 @@
+import { toJapaneseError } from "../lib/format.js";
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { OptionalTaxFlags } from './SidejobPayrollPanel.js';
@@ -30,6 +31,7 @@ export function SettingsPage() {
   return (
     <div>
       <h1>設定</h1>
+      {isTauriDesktop() && <ClosingPolicyPanel />}
       {isTauriDesktop() && <StartupNotificationPanel />}
       <section className="card">
         <h2>AI補助(任意)</h2>
@@ -197,5 +199,43 @@ function OptionalTaxSettings() {
       </fieldset>
       <button className="btn primary" disabled={busy}>副業・給与設定を保存</button>
     </form>}
+  </section>;
+}
+
+type Mode = 'soft' | 'hard';
+const policyPath = '/api/settings/closing-policy';
+
+export function ClosingPolicyPanel() {
+  const [mode, setMode] = useState<Mode>();
+  const [saved, setSaved] = useState<Mode>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.get<{monthDefaultMode: Mode}>(policyPath).then(data => {
+      if (active) { setMode(data.monthDefaultMode); setSaved(data.monthDefaultMode); }
+    }).catch(e => { if (active) setError(toJapaneseError(e)); });
+    return () => { active = false; };
+  }, []);
+  async function save() {
+    setBusy(true); setError('');
+    try {
+      const data = await api.put<{monthDefaultMode: Mode}>(policyPath, { monthDefaultMode: mode });
+      setSaved(data.monthDefaultMode); setMode(data.monthDefaultMode);
+    } catch (e) { setError(toJapaneseError(e)); }
+    finally { setBusy(false); }
+  }
+  return <section className="card">
+    <h2>月次締めの既定モード</h2>
+    <p>締め時にモードを指定しない場合に適用します。年次締めはハードロックが既定です。</p>
+    {error && <p role="alert">{error}</p>}
+    {!mode && !error && <p role="status">読み込み中…</p>}
+    <fieldset disabled={!mode || busy} className="ledger-fields">
+      <legend>月次の編集制限</legend>
+      <label><input type="radio" name="monthDefaultMode" value="soft" checked={mode==='soft'} onChange={()=>setMode('soft')} />ソフト（理由を記録して変更可）</label>
+      <label><input type="radio" name="monthDefaultMode" value="hard" checked={mode==='hard'} onChange={()=>setMode('hard')} />ハードロック（解除まで変更不可）</label>
+      <button className="btn primary" disabled={mode===saved} onClick={()=>void save()}>{busy ? '保存中…' : '既定モードを保存'}</button>
+    </fieldset>
+    {saved && <p role="status">現在の設定　{saved==='hard' ? 'ハードロック' : 'ソフト'}</p>}
   </section>;
 }
