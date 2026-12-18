@@ -1,3 +1,4 @@
+import type { RunResult } from './RecurringBillingPage.js';
 import { useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { api, isTauriDesktop, type Health } from '../api.js';
@@ -18,6 +19,7 @@ interface ExpensesSummary {
 }
 
 const KIND_LABELS: Record<AgendaAlert['kind'], string> = {
+  recurring_billing: '定期請求',
   obligation: '法令期限',
   task: 'タスク',
   document_review: '文書見直し',
@@ -56,6 +58,23 @@ export function HomePage() {
   const month = currentMonth();
   const [healthError, setHealthError] = useState<string | null>(null);
   const { agenda, agendaError } = useOutletContext<AgendaState>();
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState('');
+  const [runError, setRunError] = useState('');
+  const pending = agenda?.alerts.filter(a => a.kind === 'recurring_billing').length ?? 0;
+  async function generate() {
+    if (running) return;
+    setRunning(true);
+    setRunError('');
+    setResult('');
+    try {
+      // api.post notifies watchAgenda after a successful mutation, including partial runs.
+      const run = await api.post<RunResult>('/api/recurring-billings/run', {asOf: todayStr()});
+      setResult('定期請求から売上を' + run.generated.length + '件生成しました。');
+      setRunError((run.errors ?? []).map(e => '契約 #' + e.billingId + ' ' + e.message).join(' / '));
+    } catch (e) { setRunError(toJapaneseError(e)); }
+    finally { setRunning(false); }
+  }
   const [sales, setSales] = useState<SalesSummary | null>(null);
   const [expenses, setExpenses] = useState<ExpensesSummary | null>(null);
 
@@ -76,7 +95,7 @@ export function HomePage() {
         setExpenses(eRows.find((r) => r.month === month) ?? { month, amountTaxIncluded: 0 });
       })
       .catch(() => {});
-  }, [month]);
+  }, [month, result]);
 
   return (
     <div>
@@ -142,6 +161,14 @@ export function HomePage() {
           <Link className="btn sm" to="/checklist">チェックリスト一覧</Link>
         </div>
 
+        {pending > 0 && <div className="actions">
+          <button className="btn primary" disabled={running} onClick={() => void generate()}>
+            {running ? '生成中…' : '本日までの定期請求を一括生成'}
+          </button>
+          <span>生成待ち {pending} 契約</span>
+        </div>}
+        {result && <p role="status" className="saved">{result}</p>}
+        {runError && <p role="alert" className="error">{runError}</p>}
         {agendaError && <p className="error" role="alert">アラート取得エラー: {agendaError}</p>}
         {!agendaError && agenda === null && <p className="muted">読み込み中…</p>}
         {agenda !== null && agenda.alerts.length === 0 && (

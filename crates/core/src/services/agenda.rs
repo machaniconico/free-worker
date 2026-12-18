@@ -62,6 +62,20 @@ pub fn today_agenda(
         conn, &today_str, soon_days,
     )?);
 
+    let mut recurring = conn.prepare("SELECT id, plan_name, next_billing_date FROM recurring_billings
+        WHERE status='active' AND next_billing_date <= ?1 ORDER BY id")?;
+    let mut rows = recurring.query([&today_str])?;
+    while let Some(row) = rows.next()? {
+        let date: String = row.get(2)?;
+        alerts.push(AgendaAlert {
+            kind: "recurring_billing".into(),
+            severity: if date < today_str { "overdue" } else { "due_soon" }.into(),
+            title: format!("定期請求の生成待ち: {}", row.get::<_, String>(1)?),
+            due_date: Some(date),
+            reference: BTreeMap::from([("recurringBillingId".into(), row.get::<_, i64>(0)?.into())]),
+        });
+    }
+
     alerts.sort_by(|a, b| {
         severity_rank(&a.severity)
             .cmp(&severity_rank(&b.severity))

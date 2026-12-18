@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { missingTarget, useAgendaRow, useAgendaFocus } from '../lib/agenda.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -174,6 +175,7 @@ function OptionalForm({ draft, year, workers, busy, save, cancel }: {
 }
 
 export function SidejobPayrollPanel({ year, flags }: { year: number; flags: OptionalTaxFlags }) {
+  const ask = useQuestion();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [summaryError, setSummaryError] = useState('');
   const [slips, setSlips] = useState<Slip[]>([]);
@@ -209,8 +211,8 @@ export function SidejobPayrollPanel({ year, flags }: { year: number; flags: Opti
     try { await command(); setDraft(null); await load(); } catch (err) { setError(errorMessage(err)); }
     finally { setBusy(false); }
   };
-  const deleteRow = (kind: Draft['kind'], id: number) => {
-    if (window.confirm('この記録を削除しますか。')) void run(() => api.del(ROUTES[kind] + '/' + id));
+  const deleteRow = async (kind: Draft['kind'], id: number) => {
+    if (await ask('この記録を削除しますか。')) void run(() => api.del(ROUTES[kind] + '/' + id));
   };
   return <div id="tax-panel-payroll" role="tabpanel" aria-labelledby="tax-tab-payroll">
     {error && <p role="alert">{error}</p>}

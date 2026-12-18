@@ -370,6 +370,8 @@ fn generate_for_billing(
             let order = create_order_in_tx(
                 &tx,
                 CreateOrderInput {
+                    category: None,
+                    expected_payment_method: None,
                     order_no,
                     customer_id: row.customer_id,
                     ordered_at: billing_date.clone(),
@@ -383,7 +385,9 @@ fn generate_for_billing(
                     items: Some(vec![OrderItemInput {
                         product_id: row.product_id,
                         quantity: Some(1),
-                        unit_price_tax_included: row.amount_tax_included,
+                        unit_price_tax_included: Some(row.amount_tax_included),
+                        tax_rate_bps: None,
+                        from_quote: false,
                     }]),
                     invoice: None,
                 },

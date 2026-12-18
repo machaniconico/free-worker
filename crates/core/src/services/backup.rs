@@ -1307,7 +1307,7 @@ mod v2 {
         assert_usable_passphrase(passphrase)?;
         let db_path = local_file(db_path)?;
         let mut conn = open_db(&db_path)?;
-        create_from_connection(&mut conn, &db_path, passphrase, out_dir, options)
+        create_from_connection(&mut conn, &db_path, passphrase, out_dir, options, None)
     }
 
     fn create_from_connection(
@@ -1316,6 +1316,7 @@ mod v2 {
         passphrase: &str,
         out_dir: &Path,
         options: CreateBackupOptions,
+        recovery: Option<&StagedBackup>,
     ) -> CoreResult<BackupHistoryEntry> {
         let kind = options.kind.as_deref().unwrap_or("manual");
         if !VALID_KINDS.contains(&kind) {
@@ -1360,7 +1361,17 @@ mod v2 {
             .parent()
             .ok_or_else(|| invalid("invalid database path"))?;
         for (relative, expected) in &manifest.attachments {
-            let file = resolve_confined_attachment_path(data_dir, relative)?;
+            // A missing local blob can be recovered from the authenticated archive
+            // before replacement. Never substitute a mismatching or unsafe live file.
+            let file = match resolve_confined_attachment_path(data_dir, relative) {
+                Err(CoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                    let Some(staged) = recovery.filter(|s| {
+                        s.manifest.as_ref().and_then(|m| m.attachments.get(relative)) == Some(expected)
+                    }) else { return Err(e.into()) };
+                    resolve_confined_attachment_path(staged.directory.path(), relative)?
+                }
+                result => result?,
+            };
             append_file(&mut archive, relative, &file, expected)?;
         }
         archive.into_inner()?.finish()?.finish()?;
@@ -1642,6 +1653,7 @@ mod v2 {
                         kind: Some("pre_restore".into()),
                         note: None,
                     },
+                    Some(&staged),
                 )
             })
             .transpose()?;
@@ -1779,6 +1791,7 @@ mod v2 {
                     kind: Some("pre_restore".into()),
                     note: None,
                 },
+                Some(&staged),
             )?;
             pre_restore = Some(entry.clone());
             if failpoint == RestoreFailpoint::AfterPreRestore {

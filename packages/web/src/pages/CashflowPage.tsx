@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useSearchParams } from 'react-router-dom';
 import { missingTarget, useAgendaFocus } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
@@ -75,6 +76,7 @@ type Edit = { kind: 'accounts'; id: number | null; form: ReturnType<typeof accou
   | { kind: 'schedules'; id: number | null; form: ReturnType<typeof planDraft> };
 
 export function CashflowPage() {
+  const ask = useQuestion();
   const [tab, setTab] = useState<keyof typeof TABS>('forecast');
   const [from, setFrom] = useState(localDay().slice(0, 7));
   const [months, setMonths] = useState('12');
@@ -146,8 +148,8 @@ export function CashflowPage() {
       else await api.put(path + '/' + edit.id, payload);
     });
   };
-  const remove = (kind: Edit['kind'], id: number, title: string) => {
-    if (window.confirm(title + 'を削除しますか？')) void run(() => api.del(PREFIX + '/' + kind + '/' + id));
+  const remove = async (kind: Edit['kind'], id: number, title: string) => {
+    if (await ask(title + 'を削除しますか？')) void run(() => api.del(PREFIX + '/' + kind + '/' + id));
   };
   return <div>
     <h1>資金繰り</h1>

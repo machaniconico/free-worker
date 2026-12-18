@@ -46,6 +46,7 @@ pub struct OrderItem {
     pub product_id: i64,
     pub quantity: i64,
     pub unit_price_tax_included: i64,
+    pub tax_rate_bps: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +74,8 @@ pub struct Order {
     pub customer_id: Option<i64>,
     pub ordered_at: String,
     pub channel: String,
+    pub category: Option<String>,
+    pub expected_payment_method: Option<String>,
     pub subtotal_tax_included: i64,
     pub tax_amount: Option<i64>,
     pub withholding_tax: Option<i64>,
@@ -88,18 +91,22 @@ pub struct Order {
 pub struct OrderItemInput {
     pub product_id: i64,
     pub quantity: Option<i64>,
-    pub unit_price_tax_included: i64,
+    pub unit_price_tax_included: Option<i64>,
+    pub tax_rate_bps: Option<i64>,
+    #[serde(skip)]
+    pub(crate) from_quote: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceInput {
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    pub attachment_id: Option<Option<i64>>,
     pub invoice_no: String,
     pub issued_at: String,
     pub buyer_name: Option<String>,
     pub qualified_invoice_flag: Option<bool>,
     pub tax_rate_summary: Option<String>,
-    pub attachment_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -109,6 +116,8 @@ pub struct CreateOrderInput {
     pub customer_id: Option<i64>,
     pub ordered_at: String,
     pub channel: String,
+    pub category: Option<String>,
+    pub expected_payment_method: Option<String>,
     pub subtotal_tax_included: i64,
     pub tax_amount: Option<i64>,
     pub withholding_tax: Option<i64>,
@@ -132,6 +141,10 @@ pub struct UpdateOrderInput {
     pub customer_id: Option<Option<i64>>,
     pub ordered_at: Option<String>,
     pub channel: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    pub category: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    pub expected_payment_method: Option<Option<String>>,
     pub subtotal_tax_included: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     pub tax_amount: Option<Option<i64>>,
@@ -172,6 +185,16 @@ struct CsvOrderItem {
     product_id: i64,
     quantity: i64,
     unit_price_tax_included: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tax_rate_bps: Option<i64>,
+}
+
+fn header(value: Option<String>, code: &str) -> CoreResult<Option<String>> {
+    let text = nullable_text(value.as_deref());
+    if text.as_ref().is_some_and(|s| s.chars().count() > 100 || s.contains('\0')) {
+        return Err(super::records::invalid(code));
+    }
+    Ok(text)
 }
 
 pub fn create_order(
@@ -180,9 +203,14 @@ pub fn create_order(
     actor: &str,
 ) -> CoreResult<Order> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let created = create_order_in_tx(&tx, input, actor)?;
-    receivables::initial_state(&tx, &created, actor)?;
+    let created = create_with_receivables(&tx, input, actor)?;
     tx.commit()?;
+    Ok(created)
+}
+
+pub(super) fn create_with_receivables(conn: &Connection, input: CreateOrderInput, actor: &str) -> CoreResult<Order> {
+    let created = create_order_in_tx(conn, input, actor)?;
+    receivables::initial_state(conn, &created, actor)?;
     Ok(created)
 }
 
@@ -216,14 +244,14 @@ pub(crate) fn create_order_in_tx(
         Some(input.refund_status.as_deref().unwrap_or("none")),
         "refundStatus",
     )?;
-    let items = normalize_items(input.items.unwrap_or_default())?;
-    let invoice = normalize_invoice(input.invoice)?;
+    let items = normalize_items(conn, input.items.unwrap_or_default())?;
+    let invoice = normalize_invoice(conn, input.invoice, None)?;
 
     conn.execute(
         "INSERT INTO orders
           (order_no, customer_id, ordered_at, channel, subtotal_tax_included, tax_amount,
-           withholding_tax, payment_status, delivery_status, refund_status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           withholding_tax, payment_status, delivery_status, refund_status, category, expected_payment_method)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             order_no,
             input.customer_id,
@@ -234,7 +262,9 @@ pub(crate) fn create_order_in_tx(
             withholding_tax,
             payment_status,
             delivery_status,
-            refund_status
+            refund_status,
+            header(input.category, "invalid_category")?,
+            header(input.expected_payment_method, "invalid_expected_payment_method")?
         ],
     )?;
     let order_id = conn.last_insert_rowid();
@@ -258,7 +288,7 @@ pub fn get_order(conn: &Connection, id: i64) -> CoreResult<Option<Order>> {
     let row = conn
         .query_row(
             "SELECT id, order_no, customer_id, ordered_at, channel, subtotal_tax_included,
-                    tax_amount, withholding_tax, payment_status, delivery_status, refund_status
+                    tax_amount, withholding_tax, payment_status, delivery_status, refund_status, category, expected_payment_method
              FROM orders WHERE id = ?1",
             [id],
             extract_order_row,
@@ -274,7 +304,7 @@ pub fn get_order_by_no(conn: &Connection, order_no: &str) -> CoreResult<Option<O
     let row = conn
         .query_row(
             "SELECT id, order_no, customer_id, ordered_at, channel, subtotal_tax_included,
-                    tax_amount, withholding_tax, payment_status, delivery_status, refund_status
+                    tax_amount, withholding_tax, payment_status, delivery_status, refund_status, category, expected_payment_method
              FROM orders WHERE order_no = ?1",
             [order_no],
             extract_order_row,
@@ -301,7 +331,7 @@ pub fn list_orders(conn: &Connection) -> CoreResult<Vec<Order>> {
     .collect();
     let mut stmt = conn.prepare(
         "SELECT id, order_no, customer_id, ordered_at, channel, subtotal_tax_included,
-                tax_amount, withholding_tax, payment_status, delivery_status, refund_status
+                tax_amount, withholding_tax, payment_status, delivery_status, refund_status, category, expected_payment_method
          FROM orders ORDER BY ordered_at ASC, id ASC",
     )?;
     let raw_rows = stmt.query_map([], extract_order_row)?;
@@ -398,11 +428,13 @@ fn update_order_in_tx(
         None => before.refund_status.clone(),
     };
 
-    let items = input.items.map(normalize_items).transpose()?;
-    let invoice = input.invoice.map(normalize_invoice).transpose()?;
+    let category = header(input.category.unwrap_or_else(|| before.category.clone()), "invalid_category")?;
+    let expected_payment_method = header(input.expected_payment_method.unwrap_or_else(|| before.expected_payment_method.clone()), "invalid_expected_payment_method")?;
+    let items = input.items.map(|items| normalize_items(conn, items)).transpose()?;
+    let invoice = input.invoice.map(|inv| normalize_invoice(conn, inv, before.invoice.as_ref().and_then(|i| i.attachment_id))).transpose()?;
     let items_changed = items.as_ref().is_some_and(|items| {
-        items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included))
-            .ne(before.items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included)))
+        items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included, i.tax_rate_bps))
+            .ne(before.items.iter().map(|i| (i.product_id, i.quantity, i.unit_price_tax_included, i.tax_rate_bps)))
     });
     let invoice_changed = invoice.as_ref().is_some_and(|inv| match (inv, &before.invoice) {
         (Some(a), Some(b)) => a.invoice_no != b.invoice_no || a.issued_at != b.issued_at
@@ -411,7 +443,8 @@ fn update_order_in_tx(
         (None, None) => false,
         _ => true,
     });
-    if order_no != before.order_no || customer_id != before.customer_id
+    if category != before.category || expected_payment_method != before.expected_payment_method
+        || order_no != before.order_no || customer_id != before.customer_id
         || ordered_at != before.ordered_at || channel != before.channel
         || subtotal != before.subtotal_tax_included || tax_amount != before.tax_amount
         || withholding_tax != before.withholding_tax || items_changed || invoice_changed
@@ -429,7 +462,7 @@ fn update_order_in_tx(
         "UPDATE orders SET
            order_no = ?1, customer_id = ?2, ordered_at = ?3, channel = ?4,
            subtotal_tax_included = ?5, tax_amount = ?6, withholding_tax = ?7,
-           payment_status = ?8, delivery_status = ?9, refund_status = ?10
+           payment_status = ?8, delivery_status = ?9, refund_status = ?10, category = ?12, expected_payment_method = ?13
          WHERE id = ?11",
         params![
             order_no,
@@ -442,7 +475,7 @@ fn update_order_in_tx(
             payment_status,
             delivery_status,
             refund_status,
-            id
+            id, category, expected_payment_method
         ],
     )?;
 
@@ -479,10 +512,8 @@ pub fn delete_order(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<b
     Ok(deleted)
 }
 
-pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreResult<bool> {
-    let Some(before) = get_order(tx, id)? else {
-        return Ok(false);
-    };
+pub(super) fn check_delete(tx: &Connection, actor: &str, before: &Order) -> CoreResult<()> {
+    let id = before.id;
     if super::bank_reconciliation::linked(tx, Some(id), None)? {
         return Err(CoreError::conflict("order_has_reconciled_payment", "銀行消込から取り消してください"));
     }
@@ -492,6 +523,14 @@ pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreR
     days.push(before.ordered_at.clone());
     super::period_guard::dates(tx, actor, ORDER_ENTITY, Some(id),
         &days.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(())
+}
+
+pub(crate) fn delete_order_in_tx(tx: &Connection, id: i64, actor: &str) -> CoreResult<bool> {
+    let Some(before) = get_order(tx, id)? else {
+        return Ok(false);
+    };
+    check_delete(tx, actor, &before)?;
     backup_deleted_row(tx, actor, ORDER_ENTITY, id, &before)?;
     write_audit::<_, ()>(
         tx,
@@ -593,6 +632,7 @@ pub fn export_orders_csv(conn: &Connection) -> CoreResult<String> {
                     product_id: it.product_id,
                     quantity: it.quantity,
                     unit_price_tax_included: it.unit_price_tax_included,
+                    tax_rate_bps: it.tax_rate_bps,
                 })
                 .collect();
             m.insert(
@@ -732,6 +772,7 @@ struct NormalizedItem {
     product_id: i64,
     quantity: i64,
     unit_price_tax_included: i64,
+    tax_rate_bps: Option<i64>,
 }
 
 struct NormalizedInvoice {
@@ -743,47 +784,50 @@ struct NormalizedInvoice {
     attachment_id: Option<i64>,
 }
 
-fn normalize_items(items: Vec<OrderItemInput>) -> CoreResult<Vec<NormalizedItem>> {
+fn normalize_items(conn: &Connection, items: Vec<OrderItemInput>) -> CoreResult<Vec<NormalizedItem>> {
     let mut out = Vec::with_capacity(items.len());
     for it in items {
+        let (unit_price_tax_included, tax_rate_bps) = super::products::item_values(
+            conn, (!it.from_quote).then_some(it.product_id), it.unit_price_tax_included, it.tax_rate_bps)?;
         out.push(NormalizedItem {
             product_id: require_positive_int(it.product_id, "productId")?,
             quantity: require_positive_int(it.quantity.unwrap_or(1), "quantity")?,
-            unit_price_tax_included: require_non_negative_int(
-                it.unit_price_tax_included,
-                "unitPriceTaxIncluded",
-            )?,
+            unit_price_tax_included,
+            tax_rate_bps,
         });
     }
     Ok(out)
 }
 
-fn normalize_invoice(inv: Option<InvoiceInput>) -> CoreResult<Option<NormalizedInvoice>> {
+fn normalize_invoice(conn: &Connection, inv: Option<InvoiceInput>, previous: Option<i64>) -> CoreResult<Option<NormalizedInvoice>> {
     let Some(i) = inv else {
         return Ok(None);
     };
+    let attachment_id = i.attachment_id.unwrap_or(previous);
+    super::attachments::require_filed(conn, attachment_id)?;
     Ok(Some(NormalizedInvoice {
         invoice_no: require_text(Some(&i.invoice_no), "invoiceNo")?,
         issued_at: require_text(Some(&i.issued_at), "issuedAt")?,
         buyer_name: nullable_text(i.buyer_name.as_deref()),
         qualified_invoice_flag: i.qualified_invoice_flag.unwrap_or(false),
         tax_rate_summary: nullable_text(i.tax_rate_summary.as_deref()),
-        attachment_id: i.attachment_id,
+        attachment_id,
     }))
 }
 
 fn replace_items(conn: &Connection, order_id: i64, items: &[NormalizedItem]) -> CoreResult<()> {
     conn.execute("DELETE FROM order_items WHERE order_id = ?1", [order_id])?;
     let mut stmt = conn.prepare(
-        "INSERT INTO order_items (order_id, product_id, quantity, unit_price_tax_included)
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO order_items (order_id, product_id, quantity, unit_price_tax_included, tax_rate_bps)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for it in items {
         stmt.execute(params![
             order_id,
             it.product_id,
             it.quantity,
-            it.unit_price_tax_included
+            it.unit_price_tax_included,
+            it.tax_rate_bps
         ])?;
     }
     Ok(())
@@ -855,15 +899,17 @@ fn order_input_from_csv(row: &CsvRow) -> CoreResult<CreateOrderInput> {
                 Some("1") | Some("true")
             )),
             tax_rate_summary: nullable_text(row.get("taxRateSummary").map(String::as_str)),
-            attachment_id: cell_to_nullable_int(
+            attachment_id: Some(cell_to_nullable_int(
                 row.get("attachmentId").map(String::as_str),
                 "attachmentId",
-            )?,
+            )?),
         }),
         None => None,
     };
 
     Ok(CreateOrderInput {
+        category: None,
+        expected_payment_method: None,
         order_no: require_text(row.get("orderNo").map(String::as_str), "orderNo")?,
         customer_id: cell_to_nullable_int(row.get("customerId").map(String::as_str), "customerId")?,
         ordered_at: require_text(row.get("orderedAt").map(String::as_str), "orderedAt")?,
@@ -929,13 +975,17 @@ fn parse_items_json(value: Option<&str>) -> CoreResult<Vec<OrderItemInput>> {
         out.push(OrderItemInput {
             product_id: require_positive_int(product_id, "productId")?,
             quantity: Some(require_positive_int(quantity.unwrap_or(1), "quantity")?),
-            unit_price_tax_included: require_non_negative_int(unit_price, "unitPriceTaxIncluded")?,
+            unit_price_tax_included: Some(require_non_negative_int(unit_price, "unitPriceTaxIncluded")?),
+            tax_rate_bps: super::records::input(item["taxRateBps"].clone())?,
+            from_quote: false,
         });
     }
     Ok(out)
 }
 
 struct RawOrderRow {
+    category: Option<String>,
+    expected_payment_method: Option<String>,
     id: i64,
     order_no: String,
     customer_id: Option<i64>,
@@ -962,12 +1012,14 @@ fn extract_order_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawOrderRow> {
         payment_status: row.get(8)?,
         delivery_status: row.get(9)?,
         refund_status: row.get(10)?,
+        category: row.get(11)?,
+        expected_payment_method: row.get(12)?,
     })
 }
 
 fn hydrate_order(conn: &Connection, raw: RawOrderRow) -> CoreResult<Order> {
     let mut stmt = conn.prepare(
-        "SELECT id, order_id, product_id, quantity, unit_price_tax_included
+        "SELECT id, order_id, product_id, quantity, unit_price_tax_included, tax_rate_bps
          FROM order_items WHERE order_id = ?1 ORDER BY id ASC",
     )?;
     let item_rows = stmt.query_map([raw.id], |row| {
@@ -977,6 +1029,7 @@ fn hydrate_order(conn: &Connection, raw: RawOrderRow) -> CoreResult<Order> {
             product_id: row.get(2)?,
             quantity: row.get(3)?,
             unit_price_tax_included: row.get(4)?,
+            tax_rate_bps: row.get(5)?,
         })
     })?;
     let mut items = Vec::new();
@@ -1018,6 +1071,8 @@ fn hydrate_order(conn: &Connection, raw: RawOrderRow) -> CoreResult<Order> {
         payment_status: raw.payment_status,
         delivery_status: raw.delivery_status,
         refund_status: raw.refund_status,
+        category: raw.category,
+        expected_payment_method: raw.expected_payment_method,
         items,
         invoice,
     })

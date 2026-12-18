@@ -1,3 +1,5 @@
+import { useAgendaRow, missingTarget } from '../lib/agenda.js';
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -22,7 +24,8 @@ interface RecurringBilling {
   createdAt: string;
 }
 
-interface RunResult {
+export interface RunResult {
+  errors: {billingId: number; message: string}[];
   asOf: string;
   generated: Array<{ billingId: number; order: { id: string; orderNo?: string; [k: string]: unknown } }>;
 }
@@ -57,8 +60,10 @@ function todayIso(): string {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function RecurringBillingPage() {
+  const ask = useQuestion();
   const [billings, setBillings] = useState<RecurringBilling[]>([]);
   const [loading, setLoading] = useState(true);
+  const { missing } = useAgendaRow('recurringBillingId', billings, loading);
   const [error, setError] = useState<string | null>(null);
 
   // form
@@ -185,7 +190,7 @@ export function RecurringBillingPage() {
   // ── Delete ──────────────────────────────────────────────────────────────────
 
   const handleDelete = async (id: string, planName: string) => {
-    if (!window.confirm(`定期請求「${planName}」を削除しますか?`)) return;
+    if (!await ask(`定期請求「${planName}」を削除しますか?`)) return;
     try {
       await api.del(`/api/recurring-billings/${id}`);
       setBillings((prev) => prev.filter((b) => b.id !== id));
@@ -204,6 +209,7 @@ export function RecurringBillingPage() {
       const result = await api.post<RunResult>('/api/recurring-billings/run', { asOf: todayIso() });
       const count = result.generated.length;
       setRunMsg(`請求実行完了 (${result.asOf}): ${count} 件の注文を生成しました。`);
+      if (result.errors?.length) setRunError(result.errors.map(e => '契約 #' + e.billingId + ' ' + e.message).join(' / '));
       if (count > 0) load();
     } catch (e: unknown) {
       setRunError(String(e));
@@ -235,6 +241,7 @@ export function RecurringBillingPage() {
       )}
       {runError && <p className="error" style={{ marginTop: 8 }}>{runError}</p>}
       {error && <p className="error" style={{ marginTop: 8 }}>{error}</p>}
+      {missing && <p role="status">{missingTarget}</p>}
       {loading && <p style={{ color: 'var(--muted)', marginTop: 8 }}>読み込み中…</p>}
 
       {/* ── 作成/編集フォーム ── */}
@@ -394,7 +401,7 @@ export function RecurringBillingPage() {
             </thead>
             <tbody>
               {billings.map((b) => (
-                <tr key={b.id}>
+                <tr key={b.id} id={'recurringBillingId-' + b.id} tabIndex={-1}>
                   <td style={{ fontWeight: 500 }}>{b.planName}</td>
                   <td>{b.productId}</td>
                   <td>{b.customerId ?? '—'}</td>

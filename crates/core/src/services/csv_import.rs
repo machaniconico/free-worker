@@ -1055,6 +1055,8 @@ fn create_entities(
         let order = sales::create_order_in_tx(
             conn,
             sales::CreateOrderInput {
+                category: None,
+                expected_payment_method: None,
                 order_no: row.order_no(id, &p.source_key),
                 customer_id: None,
                 ordered_at: day,

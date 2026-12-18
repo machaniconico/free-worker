@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useEffect, useState } from 'react';
 import { api, isTauriDesktop } from '../api.js';
 
@@ -31,6 +32,7 @@ interface Profile {
 const EMPTY: Profile = { tradeName: '' };
 
 export function ProfilePage() {
+  const ask = useQuestion();
   const desktop = isTauriDesktop();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [form, setForm] = useState<Profile>(EMPTY);
@@ -76,7 +78,7 @@ export function ProfilePage() {
   };
 
   const del = async (id: string) => {
-    if (!confirm('削除しますか？')) return;
+    if (!await ask('削除しますか？')) return;
     try {
       await api.del(`/api/profile/${id}`);
       load();

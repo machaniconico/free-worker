@@ -27,6 +27,7 @@ pub struct QuoteItem {
     pub description: Option<String>,
     pub quantity: i64,
     pub unit_price_tax_included: i64,
+    pub tax_rate_bps: Option<i64>,
     pub subtotal_tax_included: i64,
 }
 
@@ -53,7 +54,8 @@ pub struct QuoteItemInput {
     pub product_id: Option<i64>,
     pub description: Option<String>,
     pub quantity: Option<i64>,
-    pub unit_price_tax_included: i64,
+    pub unit_price_tax_included: Option<i64>,
+    pub tax_rate_bps: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,6 +91,7 @@ pub struct UpdateQuoteInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConvertQuoteResult {
+    pub order_id: i64,
     pub quote: Quote,
     pub order: Order,
 }
@@ -128,6 +131,13 @@ pub fn create_quote(
     input: CreateQuoteInput,
     actor: &str,
 ) -> CoreResult<Quote> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let quote = create_quote_in_tx(&tx, input, actor)?;
+    tx.commit()?;
+    Ok(quote)
+}
+
+pub(super) fn create_quote_in_tx(conn: &Connection, input: CreateQuoteInput, actor: &str) -> CoreResult<Quote> {
     let quote_no = require_text(Some(&input.quote_no), "quoteNo")?;
     let issued_at = require_text(Some(&input.issued_at), "issuedAt")?;
     let status = nullable_text(input.status.as_deref()).unwrap_or_else(|| "draft".to_string());
@@ -137,11 +147,10 @@ pub fn create_quote(
         None => None,
     };
     let note = nullable_text(input.note.as_deref());
-    let items = normalize_items(input.items.unwrap_or_default())?;
-    let subtotal: i64 = items.iter().map(|i| i.quantity * i.unit_price_tax_included).sum();
+    let items = normalize_items(conn, input.items.unwrap_or_default())?;
+    let subtotal = checked_subtotal(&items)?;
 
-    let tx = conn.transaction()?;
-    tx.execute(
+    conn.execute(
         "INSERT INTO quotes
           (quote_no, customer_id, issued_at, valid_until, status, subtotal_tax_included, tax_amount, note)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -156,12 +165,12 @@ pub fn create_quote(
             note
         ],
     )?;
-    let quote_id = tx.last_insert_rowid();
-    insert_items(&tx, quote_id, &items)?;
-    let created = get_quote(&tx, quote_id)?
+    let quote_id = conn.last_insert_rowid();
+    insert_items(conn, quote_id, &items)?;
+    let created = get_quote(conn, quote_id)?
         .ok_or_else(|| CoreError::Internal(format!("quote not found: {quote_id}")))?;
     write_audit::<(), _>(
-        &tx,
+        conn,
         actor,
         "create",
         ENTITY_TYPE,
@@ -169,7 +178,6 @@ pub fn create_quote(
         None,
         Some(&created),
     )?;
-    tx.commit()?;
     Ok(created)
 }
 
@@ -179,7 +187,8 @@ pub fn update_quote(
     input: UpdateQuoteInput,
     actor: &str,
 ) -> CoreResult<Quote> {
-    let before = get_quote(conn, id)?
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let before = get_quote(&tx, id)?
         .ok_or_else(|| CoreError::not_found(format!("quote not found: {id}")))?;
     let quote_no = match input.quote_no {
         Some(v) => require_text(Some(&v), "quoteNo")?,
@@ -211,15 +220,14 @@ pub fn update_quote(
         None => before.note.clone(),
     };
     let normalized_items = match input.items {
-        Some(items) => Some(normalize_items(items)?),
+        Some(items) => Some(normalize_items(&tx, items)?),
         None => None,
     };
     let subtotal = match &normalized_items {
-        Some(items) => items.iter().map(|i| i.quantity * i.unit_price_tax_included).sum(),
+        Some(items) => checked_subtotal(items)?,
         None => before.subtotal_tax_included,
     };
 
-    let tx = conn.transaction()?;
     tx.execute(
         "UPDATE quotes SET
            quote_no = ?1, customer_id = ?2, issued_at = ?3, valid_until = ?4,
@@ -328,13 +336,17 @@ pub fn convert_quote_to_order(
         .map(|i| OrderItemInput {
             product_id: i.product_id.unwrap(),
             quantity: Some(i.quantity),
-            unit_price_tax_included: i.unit_price_tax_included,
+            unit_price_tax_included: Some(i.unit_price_tax_included),
+            tax_rate_bps: i.tax_rate_bps,
+            from_quote: true,
         })
         .collect();
 
     let order = create_order_in_tx(
         &tx,
         CreateOrderInput {
+            category: None,
+            expected_payment_method: None,
             order_no: quote.quote_no.clone(),
             customer_id: quote.customer_id,
             ordered_at: quote.issued_at.clone(),
@@ -370,6 +382,7 @@ pub fn convert_quote_to_order(
     tx.commit()?;
 
     Ok(ConvertQuoteResult {
+        order_id: order.id,
         quote: updated_quote,
         order,
     })
@@ -380,19 +393,27 @@ struct NormalizedQuoteItem {
     description: Option<String>,
     quantity: i64,
     unit_price_tax_included: i64,
+    tax_rate_bps: Option<i64>,
 }
 
-fn normalize_items(items: Vec<QuoteItemInput>) -> CoreResult<Vec<NormalizedQuoteItem>> {
+fn checked_subtotal(items: &[NormalizedQuoteItem]) -> CoreResult<i64> {
+    items.iter().try_fold(0_i64, |total, item| {
+        super::apportionment::yen_total(i128::from(total)
+            + i128::from(item.quantity) * i128::from(item.unit_price_tax_included))
+    })
+}
+
+fn normalize_items(conn: &Connection, items: Vec<QuoteItemInput>) -> CoreResult<Vec<NormalizedQuoteItem>> {
     let mut out = Vec::with_capacity(items.len());
     for it in items {
+        let (unit_price_tax_included, tax_rate_bps) = super::products::item_values(
+            conn, it.product_id, it.unit_price_tax_included, it.tax_rate_bps)?;
         out.push(NormalizedQuoteItem {
             product_id: it.product_id,
             description: nullable_text(it.description.as_deref()),
             quantity: require_positive_int(it.quantity.unwrap_or(1), "quantity")?,
-            unit_price_tax_included: require_non_negative_int(
-                it.unit_price_tax_included,
-                "unitPriceTaxIncluded",
-            )?,
+            unit_price_tax_included,
+            tax_rate_bps,
         });
     }
     Ok(out)
@@ -400,8 +421,8 @@ fn normalize_items(items: Vec<QuoteItemInput>) -> CoreResult<Vec<NormalizedQuote
 
 fn insert_items(conn: &Connection, quote_id: i64, items: &[NormalizedQuoteItem]) -> CoreResult<()> {
     let mut stmt = conn.prepare(
-        "INSERT INTO quote_items (quote_id, product_id, description, quantity, unit_price_tax_included)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO quote_items (quote_id, product_id, description, quantity, unit_price_tax_included, tax_rate_bps)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for it in items {
         stmt.execute(params![
@@ -409,7 +430,8 @@ fn insert_items(conn: &Connection, quote_id: i64, items: &[NormalizedQuoteItem])
             it.product_id,
             it.description,
             it.quantity,
-            it.unit_price_tax_included
+            it.unit_price_tax_included,
+            it.tax_rate_bps
         ])?;
     }
     Ok(())
@@ -447,7 +469,7 @@ fn extract_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawQuoteRow> {
 
 fn hydrate(conn: &Connection, raw: RawQuoteRow) -> CoreResult<Quote> {
     let mut stmt = conn.prepare(
-        "SELECT id, quote_id, product_id, description, quantity, unit_price_tax_included
+        "SELECT id, quote_id, product_id, description, quantity, unit_price_tax_included, tax_rate_bps
          FROM quote_items WHERE quote_id = ?1 ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([raw.id], |row| {
@@ -460,6 +482,7 @@ fn hydrate(conn: &Connection, raw: RawQuoteRow) -> CoreResult<Quote> {
             description: row.get(3)?,
             quantity: qty,
             unit_price_tax_included: price,
+            tax_rate_bps: row.get(6)?,
             subtotal_tax_included: qty * price,
         })
     })?;

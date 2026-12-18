@@ -1,8 +1,9 @@
+import { TaxRateField, fillProduct, type ProductDefaults } from './ProductsPage.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
-import { Drawer } from '../components/Drawer.js';
+import { Drawer, EntryDrawer } from '../components/Drawer.js';
 import { DataTable } from '../components/DataTable.js';
 import { type LedgerRow, useLedgerDetail, yen } from '../lib/ledgerList.js';
 import { useToast } from '../components/ToastProvider.js';
@@ -17,7 +18,11 @@ import {
   toJapaneseError,
 } from '../lib/format.js';
 
+interface SaleProduct extends ProductDefaults { id: number; title: string }
 interface Order {
+  items?: {productId: number; quantity: number; unitPriceTaxIncluded: number; taxRateBps?: number | null}[];
+  category?: string;
+  expectedPaymentMethod?: string;
   id?: string | number;
   orderNo?: string;
   orderedAt?: string;
@@ -152,7 +157,6 @@ export function SalesPage() {
   const [formWithholdingTax, setFormWithholdingTax] = useState('');
   const [formStatus, setFormStatus] = useState('unpaid');
   const [formError, setFormError] = useState<string | null>(null);
-  const [formLoading, setFormLoading] = useState(false);
   const [calcLoading, setCalcLoading] = useState(false);
 
   // Payment drawer state (independent from order edit)
@@ -198,7 +202,7 @@ export function SalesPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(loadSummary, [month]);
+  useEffect(loadSummary, [month, toast.deletionRevision.order]);
   const load = () => {
     setRevision(v => v + 1);
     loadSummary();
@@ -230,21 +234,65 @@ export function SalesPage() {
     if (fileRef.current) fileRef.current.value = '';
   };
 
+  const [products, setProducts] = useState<SaleProduct[]>([]);
+  useEffect(() => {
+    void api.get<SaleProduct[]>('/api/products').then(setProducts).catch(e => setError(toJapaneseError(e)));
+  }, []);
+  const [category, setCategory] = useState('');
+  const [expectedPaymentMethod, setExpectedPaymentMethod] = useState('');
+  const [productId, setProductId] = useState('');
+  const [taxRateBps, setTaxRateBps] = useState('');
+  const [manual, setManual] = useState({price: false, rate: false});
+  const [simpleLine, setSimpleLine] = useState(true);
+  const entry = {formOrderedAt, formCustomerId, formProductTitle, formAmount, formTaxAmount,
+    formWithholdingTax, formStatus, category, expectedPaymentMethod, productId, taxRateBps, manual};
+  const emptySale = {formOrderedAt: todayStr(), formCustomerId: '', formProductTitle: '', formAmount: '',
+    formTaxAmount: '', formWithholdingTax: '', formStatus: 'unpaid', category: '', expectedPaymentMethod: '',
+    productId: '', taxRateBps: '', manual: {price: false, rate: false}};
+  function restoreEntry(row: typeof entry) {
+    setManual(row.manual);
+    setFormOrderedAt(row.formOrderedAt);
+    setFormCustomerId(row.formCustomerId);
+    setFormProductTitle(row.formProductTitle);
+    setFormAmount(row.formAmount);
+    setFormTaxAmount(row.formTaxAmount);
+    setFormWithholdingTax(row.formWithholdingTax);
+    setFormStatus(row.formStatus);
+    setCategory(row.category);
+    setExpectedPaymentMethod(row.expectedPaymentMethod);
+    setProductId(row.productId);
+    setTaxRateBps(row.taxRateBps);
+  }
+  function loadLine(o: Order, editing: boolean) {
+    setManual({price: true, rate: false});
+    const line = o.items?.length === 1 && o.items[0]?.quantity === 1 ? o.items[0] : null;
+    setSimpleLine(!editing || !o.items?.length || !!line && line.unitPriceTaxIncluded === orderAmount(o));
+    setProductId(String(line?.productId ?? ''));
+    setTaxRateBps(String(line?.taxRateBps ?? ''));
+    setCategory(o.category ?? '');
+    setExpectedPaymentMethod(o.expectedPaymentMethod ?? '');
+  }
+  function chooseProduct(id: string) {
+    const product = products.find(p => String(p.id) === id);
+    const previous = products.find(p => String(p.id) === productId);
+    setProductId(id);
+    if (!product) { if (!manual.rate) setTaxRateBps(''); return; }
+    const values = fillProduct(formAmount, taxRateBps, product, manual);
+    setFormAmount(values.unitPriceTaxIncluded);
+    setTaxRateBps(values.taxRateBps);
+    if (!formProductTitle || formProductTitle === previous?.title) setFormProductTitle(product.title);
+  }
   const openCreate = () => {
     setEditId(null);
-    setFormOrderedAt(todayStr());
-    setFormCustomerId('');
-    setFormProductTitle('');
-    setFormAmount('');
-    setFormTaxAmount('');
-    setFormWithholdingTax('');
-    setFormStatus('unpaid');
+    setSimpleLine(true);
+    restoreEntry(emptySale);
     setFormError(null);
     setFormOpen(true);
   };
 
   const originalStatus = useRef('');
   const openEdit = (o: Order) => {
+    loadLine(o, true);
     originalStatus.current = orderStatus(o);
     setEditId(o.id != null ? String(o.id) : null);
     setFormOrderedAt(typeof o.orderedAt === 'string' && o.orderedAt ? o.orderedAt : todayStr());
@@ -262,6 +310,7 @@ export function SalesPage() {
   const detail = useLedgerDetail<Order>('sales', openEdit, setError);
 
   const openDuplicate = (o: Order) => {
+    loadLine(o, false);
     setEditId(null);
     setFormOrderedAt(todayStr());
     setFormCustomerId(o.customerId != null ? String(o.customerId) : '');
@@ -341,11 +390,10 @@ export function SalesPage() {
     }
   };
 
-  const handleSubmit = async (ev: React.FormEvent) => {
-    ev.preventDefault();
+  const handleSubmit = async (idempotencyKey: string) => {
     setFormError(null);
     const amountParsed = formAmount.trim() ? parseNonNegativeInt(formAmount) : null;
-    if (formAmount.trim() && amountParsed === null) {
+    if (amountParsed === null) {
       setFormError('税込金額は0以上の整数で入力してください。');
       return;
     }
@@ -361,8 +409,10 @@ export function SalesPage() {
       return;
     }
 
-    setFormLoading(true);
     const body = {
+      category, expectedPaymentMethod,
+      items: !simpleLine ? undefined : productId ? [{productId: Number(productId), quantity: 1,
+        unitPriceTaxIncluded: amountParsed, taxRateBps: taxRateBps ? Number(taxRateBps) : null}] : [],
       orderedAt: formOrderedAt || undefined,
       customerId: formCustomerId ? Number(formCustomerId) : undefined,
       productTitle: formProductTitle || undefined,
@@ -379,15 +429,13 @@ export function SalesPage() {
         await api.put(`/api/sales/${editId}`, body);
         toast.success('注文を更新しました。');
       } else {
-        await api.post('/api/sales', body);
+        await api.post('/api/sales', {...body, idempotencyKey, orderNo: 'FW-' + idempotencyKey, channel: 'direct'});
         toast.success('注文を登録しました。');
       }
-      setFormOpen(false);
       load();
+      return true;
     } catch (e: unknown) {
       setFormError(toJapaneseError(e));
-    } finally {
-      setFormLoading(false);
     }
   };
 
@@ -395,10 +443,8 @@ export function SalesPage() {
     if (!deleteOrderTarget?.id) return;
     setDeleting(true);
     try {
-      await api.del(`/api/sales/${deleteOrderTarget.id}`);
-      toast.success('注文を削除しました（監査ログに記録済み）。');
+      await toast.schedule('order', Number(deleteOrderTarget.id));
       setDeleteOrderTarget(null);
-      load();
     } catch (e: unknown) {
       toast.error(toJapaneseError(e));
     } finally {
@@ -574,7 +620,7 @@ export function SalesPage() {
         <div className="card-header">
           <h2>注文一覧（{scope === 'month' ? `${month}分` : '全期間'}）</h2>
         </div>
-        <DataTable<SaleRow> kind="sales" revision={revision} reload={load}
+        <DataTable<SaleRow> kind="sales" revision={revision + toast.deletionRevision.order} reload={load}
           filters={new URLSearchParams({scope, month, q: keyword, status: statusFilter}).toString()}
           columns={['注文日', '商品 / 顧客', '税込金額', '消費税', '源泉徴収', '状態', '操作']}
           cells={o => {
@@ -608,33 +654,45 @@ export function SalesPage() {
       </section>
 
       {/* 注文作成・編集ドロワー */}
-      <Drawer
-        open={formOpen}
+      {formOpen && <EntryDrawer kind="order" editing={editId !== null} save={handleSubmit}
+        value={entry} restore={restoreEntry}
+        next={() => ({...emptySale, formOrderedAt, category, expectedPaymentMethod})}
         title={editId ? '注文を編集' : '注文を追加'}
         onClose={() => setFormOpen(false)}
       >
-        <form
-          onSubmit={(ev) => void handleSubmit(ev)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              e.currentTarget.requestSubmit();
-            }
-          }}
-        >
           <label className="field field-stack">
             <span>注文日</span>
-            <input type="date" value={formOrderedAt} onChange={(e) => setFormOrderedAt(e.target.value)} autoFocus />
+            <input type="date" required value={formOrderedAt} onChange={(e) => setFormOrderedAt(e.target.value)} autoFocus />
           </label>
           <label className="field field-stack" style={{ marginTop: 12 }}>
             <span>顧客（任意）</span>
-            <select value={formCustomerId} onChange={(e) => setFormCustomerId(e.target.value)}>
+            <select data-entry-focus value={formCustomerId} onChange={(e) => setFormCustomerId(e.target.value)}>
               <option value="">指定なし</option>
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>{c.displayName ?? c.name}</option>
               ))}
             </select>
           </label>
+          <div className="form-grid entry-gap">
+            <label className="field field-stack"><span>科目</span>
+              <input maxLength={100} value={category} onChange={e => setCategory(e.target.value)} />
+            </label>
+            <label className="field field-stack"><span>入金予定手段</span>
+              <input maxLength={100} value={expectedPaymentMethod} onChange={e => setExpectedPaymentMethod(e.target.value)} />
+            </label>
+            {simpleLine && <>
+              <label className="field field-stack"><span>商品明細（数量 1）</span>
+                <select value={productId} onChange={e => chooseProduct(e.target.value)}>
+                  <option value="">商品を選択</option>
+                  {products.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                </select>
+              </label>
+              {productId && <TaxRateField value={taxRateBps} change={v => {
+                setManual({...manual, rate: v !== ''});
+                setTaxRateBps(v);
+              }} />}
+            </>}
+          </div>
           <label className="field field-stack" style={{ marginTop: 12 }}>
             <span>商品名・サービス名</span>
             <input
@@ -645,12 +703,15 @@ export function SalesPage() {
             />
           </label>
           <label className="field field-stack" style={{ marginTop: 12 }}>
-            <span>税込金額（円・整数）</span>
+            <span>{productId && simpleLine ? '税込単価' : '税込金額'}（円・整数）</span>
             <input
               type="text"
               inputMode="numeric"
               value={formAmount}
-              onChange={(e) => setFormAmount(e.target.value)}
+              onChange={e => {
+                setManual({...manual, price: !!e.target.value.trim()});
+                setFormAmount(e.target.value);
+              }}
               placeholder="例: 110000（全角・カンマ可）"
             />
           </label>
@@ -703,16 +764,7 @@ export function SalesPage() {
 
           {formError && <p className="error" role="alert" style={{ marginTop: 12 }}>{formError}</p>}
 
-          <div className="actions" style={{ marginTop: 18 }}>
-            <button type="submit" className="btn primary" disabled={formLoading}>
-              {formLoading ? '保存中…' : editId ? '更新する (Ctrl+Enter)' : '登録する (Ctrl+Enter)'}
-            </button>
-            <button type="button" className="btn" onClick={() => setFormOpen(false)}>
-              キャンセル
-            </button>
-          </div>
-        </form>
-      </Drawer>
+      </EntryDrawer>}
 
       {/* 入金消込ドロワー */}
       <Drawer
@@ -866,7 +918,7 @@ export function SalesPage() {
       <ConfirmDialog
         open={deleteOrderTarget !== null}
         title="注文を削除しますか？"
-        message="この操作は取り消せません。削除操作は監査ログに記録されます。"
+        message="削除待ちに登録します。10秒以内は通知から元に戻せます。"
         details={
           deleteOrderTarget
             ? [

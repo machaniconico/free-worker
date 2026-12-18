@@ -83,7 +83,8 @@ const GROUPS:[(&str,&str);6]=[
     UNION ALL SELECT id,coalesce(vendor,category),category,normalize(category) FROM expenses WHERE instr(normalize(category),?1)")),
  ("customer",ranked!("SELECT id,display_name label,'' subtitle,normalize(display_name) field FROM customers WHERE instr(normalize(display_name),?1)")),
  ("vendor",ranked!("SELECT id,name label,'' subtitle,normalize(name) field FROM vendors WHERE instr(normalize(name),?1)")),
- ("attachment",ranked!("WITH active AS (SELECT id,coalesce(label,original_filename,counterparty,'証憑') AS title,coalesce(counterparty,'') AS sub,label,original_filename FROM attachments WHERE deleted_at IS NULL)
+ ("attachment",ranked!("WITH active AS (SELECT id,coalesce(label,original_filename,counterparty,'証憑') AS title,coalesce(counterparty,'') AS sub,label,original_filename FROM attachments WHERE deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM attachment_inbox i WHERE i.attachment_id=attachments.id AND i.status!='filed'))
     SELECT id,title label,sub subtitle,normalize(label) field FROM active WHERE instr(normalize(label),?1)
     UNION ALL SELECT id,title,sub,normalize(sub) FROM active WHERE instr(normalize(sub),?1)
     UNION ALL SELECT id,title,sub,normalize(original_filename) FROM active WHERE instr(normalize(original_filename),?1)")),

@@ -1149,3 +1149,51 @@ dialog::backdrop {
   text-decoration: none;
 }
 .pack-badge:hover { border-color: var(--accent-border); text-decoration: none; }
+
+/* 帳面 / 記帳・証憑仕分け */
+.entry-fields { min-width: 0; margin: 0; border: 0; padding: 0; }
+.entry-fields > .entry-gap { margin-top: var(--sp-3); }
+.rail-icon { display: none; }
+.attachment-tabs { margin-bottom: var(--sp-3); }
+.attachment-tabs h1 { margin: 0 var(--sp-3) 0 0; }
+.inbox { display: grid; grid-template-rows: auto auto minmax(0,1fr) auto; gap: var(--sp-2); height: max(500px, calc(100dvh - 160px)); }
+.inbox > * { min-width: 0; margin: 0; }
+.inbox > :is([role=status],[role=alert]) { max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+.inbox-drop { padding: var(--sp-2); border: 1px dashed var(--accent-border); background: var(--accent-bg); }
+.inbox-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); background: var(--panel); border: 1px solid var(--border); }
+.inbox-split > * { min-width: 0; min-height: 0; padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.inbox-preview { border-right: 1px solid var(--border); }
+.inbox-preview strong, .inbox-queue .btn { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.preview-scroll { flex: 1; background: var(--panel-2); overflow: auto; padding: var(--sp-3); }
+.preview-sheet { width: 100%; margin: auto; background: var(--panel); }
+.preview-sheet img { display: block; width: 100%; }
+.preview-sheet pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: var(--sp-3); }
+.preview-sheet.zoom-0 { zoom: 75%; }
+.preview-sheet.zoom-2 { zoom: 125%; }
+.preview-sheet.zoom-3 { zoom: 150%; }
+.preview-sheet.zoom-4 { zoom: 200%; }
+.preview-sheet.turn-1 { transform-origin: 0 0; transform: rotate(90deg) translateY(-100%); }
+.preview-sheet.turn-2 { transform: rotate(180deg); }
+.preview-sheet.turn-3 { transform-origin: 0 0; transform: rotate(-90deg) translateX(-100%); }
+.filing-fields { flex: 1; overflow: auto; padding: 4px; }
+.filing-fields > * + * { margin-top: var(--sp-2); }
+.filing-fields .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.filing-fields :is(select, input) { width: 100%; }
+.filing-form > .actions { padding-top: var(--sp-2); border-top: 1px solid var(--border); }
+.inbox-queue { display: flex; overflow-x: auto; gap: var(--sp-2); padding: 4px; }
+.inbox-queue .btn { flex: none; max-width: 230px; min-height: 44px; }
+.inbox-queue [aria-current=true] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
+@media screen and (min-width: 741px) and (max-width: 1440px) {
+  .attachment-workspace:has(.inbox) { grid-template-columns: 56px minmax(0,1fr); }
+  .attachment-workspace:has(.inbox) .sidebar { padding-inline: 5px; }
+  .attachment-workspace:has(.inbox) :is(.sidebar-header, .sidebar-footer, .cmd-trigger, .nav span) { display: none; }
+  .attachment-workspace:has(.inbox) .nav { justify-content: center; padding: 0; min-height: 44px; }
+  .attachment-workspace:has(.inbox) .rail-icon { display: block; }
+}
+.attachment-workspace:has(.inbox) .content { max-width: none; }
+@media (max-width: 900px) {
+  .inbox { height: auto; }
+  .inbox-split { grid-template-columns: minmax(0,1fr); }
+  .inbox-preview { height: 50vh; border: none; border-bottom: 1px solid var(--border); }
+  .filing-fields { flex: auto; }
+}

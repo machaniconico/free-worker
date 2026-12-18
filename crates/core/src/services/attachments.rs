@@ -119,7 +119,7 @@ fn active_attachment(conn: &Connection, id: i64) -> CoreResult<Attachment> {
     Ok(row)
 }
 
-fn mime_type(ext: &str) -> Option<&'static str> {
+pub(super) fn mime_type(ext: &str) -> Option<&'static str> {
     match ext {
         "pdf" => Some("application/pdf"),
         "png" => Some("image/png"),
@@ -170,7 +170,7 @@ pub(crate) fn managed_parts(relative: &str) -> CoreResult<(&str, &str, &str, &st
     Ok((year, month, name, digest))
 }
 
-fn is_link(metadata: &Metadata) -> bool {
+pub(super) fn is_link(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -229,7 +229,7 @@ pub fn resolve_confined_attachment_path(data_dir: &Path, relative: &str) -> Core
     Ok(canonical)
 }
 
-fn normalized_input(
+pub(super) fn normalized_input(
     mut input: AttachmentInput,
     default_category: &str,
 ) -> CoreResult<AttachmentInput> {
@@ -294,6 +294,14 @@ pub fn ingest_attachment_file(
 ) -> CoreResult<Attachment> {
     let input = normalized_input(input, "other")?;
     let date = validate_exact_iso_date(&input.transaction_date)?;
+    store_file(conn, data_dir, source_file, date, Some(input), actor).map(|(a, _)| a)
+}
+
+// Both entry points use the same confined staging, no-clobber publish and rollback.
+pub(super) fn store_file(
+    conn: &mut Connection, data_dir: &Path, source_file: &Path, date: chrono::NaiveDate,
+    input: Option<AttachmentInput>, actor: &str,
+) -> CoreResult<(Attachment, Option<serde_json::Value>)> {
     let extension = source_file
         .extension()
         .and_then(|ext| ext.to_str())
@@ -338,6 +346,17 @@ pub fn ingest_attachment_file(
     if checked_bucket(data_dir, &year, &month, false)? != bucket {
         return Err(path_error());
     }
+    if input.is_none() {
+        if size == 0 { return Err(super::records::invalid("empty_file")); }
+        let existing = tx.query_row("SELECT id FROM attachments WHERE sha256=?1 AND original_filename IS NOT NULL
+            AND size_bytes IS NOT NULL ORDER BY id LIMIT 1", [&digest], |r| r.get::<_,i64>(0)).optional()?;
+        if let Some(id) = existing {
+            let row = attachment(&tx, id)?;
+            let result = super::attachment_inbox::duplicate(&tx, &row, actor)?;
+            tx.commit()?;
+            return Ok((row, Some(result)));
+        }
+    }
     let created_file = match staged.persist_noclobber(&dest) {
         Ok(_) => true,
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -352,7 +371,7 @@ pub fn ingest_attachment_file(
         }
         Err(error) => return Err(error.error.into()),
     };
-    let write = (|| -> CoreResult<Attachment> {
+    let write = (|| -> CoreResult<(Attachment, Option<serde_json::Value>)> {
         #[cfg(unix)]
         if created_file {
             File::open(&bucket)?.sync_all()?;
@@ -361,8 +380,10 @@ pub fn ingest_attachment_file(
             "INSERT INTO attachments (file_path, sha256, label, transaction_date, amount_tax_included,
              counterparty, doc_category, original_filename, mime_type, size_bytes)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![relative, digest, input.label, input.transaction_date, input.amount_tax_included,
-                input.counterparty, input.doc_category, original, mime, size as i64],
+            params![relative, digest, input.as_ref().and_then(|i| i.label.as_deref()),
+                input.as_ref().map(|i| &i.transaction_date), input.as_ref().map(|i| i.amount_tax_included),
+                input.as_ref().map(|i| &i.counterparty), input.as_ref().and_then(|i| i.doc_category.as_deref()).unwrap_or("other"),
+                original, mime, size as i64],
         )?;
         let row = attachment(&tx, tx.last_insert_rowid())?;
         write_audit(
@@ -374,7 +395,10 @@ pub fn ingest_attachment_file(
             None::<&()>,
             Some(&row),
         )?;
-        Ok(row)
+        let result = if input.is_none() {
+            Some(super::attachment_inbox::add(&tx, &row, &dest, actor)?)
+        } else { None };
+        Ok((row, result))
     })();
     match write {
         Ok(row) => {
@@ -447,6 +471,7 @@ pub fn list_attachments(
         "SELECT id, file_path, sha256, label, transaction_date, amount_tax_included, counterparty,
          doc_category, original_filename, mime_type, size_bytes, deleted_at, deletion_reason, created_at
          FROM attachments WHERE deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM attachment_inbox i WHERE i.attachment_id=attachments.id AND i.status!='filed')
            AND (?1 IS NULL OR transaction_date >= ?1) AND (?2 IS NULL OR transaction_date <= ?2)
            AND (?3 IS NULL OR amount_tax_included >= ?3) AND (?4 IS NULL OR amount_tax_included <= ?4)
            AND (?5 IS NULL OR instr(lower(counterparty), lower(?5)) > 0)
@@ -510,7 +535,26 @@ pub fn update_attachment(
     actor: &str,
 ) -> CoreResult<Attachment> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let before = active_attachment(&tx, id)?;
+    require_filed(&tx, Some(id))?;
+    let after = update_in_tx(&tx, id, input, actor)?;
+    tx.commit()?;
+    Ok(after)
+}
+
+pub(super) fn require_filed(conn: &Connection, id: Option<i64>) -> CoreResult<()> {
+    if let Some(id) = id {
+        if unfiled(conn, id)? { return Err(super::records::conflict("attachment_unfiled")); }
+    }
+    Ok(())
+}
+
+pub(crate) fn unfiled(conn: &Connection, id: i64) -> CoreResult<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM attachment_inbox WHERE attachment_id=?1 AND status!='filed')",
+        [id], |r| r.get(0))?)
+}
+
+pub(super) fn update_in_tx(tx: &Connection, id: i64, input: AttachmentInput, actor: &str) -> CoreResult<Attachment> {
+    let before = active_attachment(tx, id)?;
     let input = normalized_input(input, &before.doc_category)?;
     tx.execute(
         "UPDATE attachments SET transaction_date = ?1, amount_tax_included = ?2,
@@ -524,9 +568,9 @@ pub fn update_attachment(
             id
         ],
     )?;
-    let after = attachment(&tx, id)?;
+    let after = attachment(tx, id)?;
     write_audit(
-        &tx,
+        tx,
         actor,
         "update",
         "attachment",
@@ -534,7 +578,6 @@ pub fn update_attachment(
         Some(&before),
         Some(&after),
     )?;
-    tx.commit()?;
     Ok(after)
 }
 

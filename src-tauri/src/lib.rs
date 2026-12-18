@@ -2,7 +2,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use free_worker_core::services::attachment_inbox::{import_files, DropTokenStore, ImportBatchResult};
+use free_worker_core::services::pending_deletions::commit_due;
+use free_worker_core::util::dates::today_iso;
 
 use free_worker_core::db::bootstrap;
 use free_worker_core::router::{dispatch, ApiResponse, RouterContext};
@@ -13,12 +18,13 @@ use free_worker_core::services::attachments::{ingest_attachment_file, verified_a
 use free_worker_core::settings::{claim_startup_notification, get_startup_notification_settings};
 use rusqlite::Connection;
 use serde_json::Value;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
 pub struct AppState {
-    conn: Mutex<Connection>,
+    drops: DropTokenStore,
+    conn: Arc<Mutex<Connection>>,
     ctx: RouterContext,
 }
 
@@ -150,6 +156,39 @@ async fn import_rule_pack_file(
     let mut conn = state.conn.lock().map_err(|_| "database lock poisoned".to_string())?;
     let (pack, _) = import_pack_file(&mut conn, &path, "local_user").map_err(|e| e.to_string())?;
     Ok(Some(pack))
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
+}
+
+fn import_inbox(state: &AppState, paths: &[PathBuf]) -> Result<ImportBatchResult, ApiResponse> {
+    let mut conn = state.conn.lock().map_err(|_| ApiResponse::err(500, "database_lock", None))?;
+    import_files(&mut conn, &state.ctx.data_dir, paths, "local_user", &today_iso())
+        .map_err(ApiResponse::from_error)
+}
+
+#[tauri::command]
+async fn attachment_inbox_pick(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportBatchResult, ApiResponse> {
+    let picked = app.dialog().file()
+        .add_filter("証憑ファイル", &["pdf", "png", "jpg", "jpeg", "webp", "csv", "txt"])
+        .blocking_pick_files();
+    let Some(files) = picked else { return Ok(ImportBatchResult::default()) };
+    let paths = files.into_iter().map(|file| file.into_path())
+        .collect::<Result<Vec<_>, _>>().map_err(|_| ApiResponse::err(400, "unreadable", None))?;
+    import_inbox(&state, &paths)
+}
+
+#[tauri::command]
+async fn attachment_inbox_drop(
+    state: State<'_, AppState>,
+    drop_token: String,
+) -> Result<ImportBatchResult, ApiResponse> {
+    let paths = state.drops.take(&drop_token, now_ms()).map_err(ApiResponse::from_error)?;
+    import_inbox(&state, &paths)
 }
 
 #[tauri::command]
@@ -333,6 +372,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                if let Some(state) = window.try_state::<AppState>() {
+                    let token = state.drops.issue(paths, now_ms());
+                    let _ = window.emit("attachment-inbox-drop",
+                        serde_json::json!({"dropToken":token, "count":paths.len()}));
+                }
+            }
+        })
         .setup(|app| {
             let data_dir = resolve_data_dir(app);
             fs::create_dir_all(&data_dir)?;
@@ -348,13 +396,24 @@ pub fn run() {
                 let _ = seed_checklist(&mut conn, None);
             }
 
+            let _ = commit_due(&mut conn, "local_user", now_ms());
             if let Err(error) = notify_startup(app.handle(), &mut conn) {
                 eprintln!("起動時通知を確認できませんでした: {error}");
             }
 
             let ctx = RouterContext { data_dir, db_file };
+            let conn = Arc::new(Mutex::new(conn));
+            let weak = Arc::downgrade(&conn);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(db) = weak.upgrade() else { break };
+                if let Ok(mut guard) = db.try_lock() {
+                    let _ = commit_due(&mut guard, "local_user", now_ms());
+                };
+            });
             app.manage(AppState {
-                conn: Mutex::new(conn),
+                conn,
+                drops: DropTokenStore::new(),
                 ctx,
             });
             Ok(())
@@ -369,6 +428,8 @@ pub fn run() {
             pick_backup_file,
             import_rule_pack_file,
             import_attachment_file,
+            attachment_inbox_pick,
+            attachment_inbox_drop,
             open_attachment_file,
             notify_overdue_agenda,
         ])

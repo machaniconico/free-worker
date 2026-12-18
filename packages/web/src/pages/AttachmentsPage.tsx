@@ -1,3 +1,4 @@
+import { AttachmentInboxView } from './AttachmentInboxView.js';
 import { missingTarget, useAgendaRow } from '../lib/agenda.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -53,10 +54,18 @@ function errorText(error: unknown): string {
 }
 
 export function AttachmentsPage() {
+  const [inbox, setInbox] = useState(false);
   if (!isTauriDesktop()) {
     return <><h1>証憑ストレージ</h1><p>証憑の取込と検証はデスクトップ版で利用できます。</p></>;
   }
-  return <DesktopAttachments />;
+  return <>
+    <div className="attachment-tabs actions">
+      <h1>証憑ストレージ</h1>
+      <button className={inbox ? 'chip' : 'chip active'} aria-pressed={!inbox} onClick={() => setInbox(false)}>保管一覧</button>
+      <button className={inbox ? 'chip active' : 'chip'} aria-pressed={inbox} onClick={() => setInbox(true)}>インボックス</button>
+    </div>
+    {inbox ? <AttachmentInboxView /> : <DesktopAttachments />}
+  </>;
 }
 
 function DesktopAttachments() {
@@ -150,7 +159,6 @@ function DesktopAttachments() {
 
   return (
     <>
-      <h1>証憑ストレージ</h1>
       <p className="lead">添付ファイルをローカルに保管し、取引日・金額・取引先名で検索できます。</p>
       {target.missing && <p role="status">{missingTarget}</p>}
       {error && <p role="alert" className="error">{error}</p>}

@@ -1,3 +1,4 @@
+import { TaxRateField, fillProduct } from './ProductsPage.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
@@ -15,6 +16,7 @@ interface QuoteItem {
   description?: string | null;
   quantity: number;
   unitPriceTaxIncluded: number;
+  taxRateBps?: number | null;
   subtotalTaxIncluded?: number;
 }
 
@@ -43,6 +45,7 @@ interface Product {
   title?: string;
   name?: string;
   priceTaxIncluded?: number;
+  taxRateBps?: number | null;
 }
 
 interface ConvertResult {
@@ -69,14 +72,16 @@ const STATUS_BADGE: Record<QuoteStatus, string> = {
 };
 
 interface FormItem {
+  manual: {price: boolean; rate: boolean};
   productId: string;
   description: string;
   quantity: string;
   unitPriceTaxIncluded: string;
+  taxRateBps: string;
 }
 
 function emptyFormItem(): FormItem {
-  return { productId: '', description: '', quantity: '1', unitPriceTaxIncluded: '' };
+  return { manual: {price: false, rate: false}, productId: '', description: '', quantity: '1', unitPriceTaxIncluded: '', taxRateBps: '' };
 }
 
 function calcClientTotal(items: FormItem[]): number {
@@ -180,10 +185,12 @@ export function QuotesPage() {
     setFormItems(
       q.items.length > 0
         ? q.items.map((it) => ({
+            manual: {price: false, rate: false},
             productId: it.productId != null ? String(it.productId) : '',
             description: it.description ?? '',
             quantity: String(it.quantity),
             unitPriceTaxIncluded: String(it.unitPriceTaxIncluded),
+            taxRateBps: String(it.taxRateBps ?? ''),
           }))
         : [emptyFormItem()],
     );
@@ -202,10 +209,12 @@ export function QuotesPage() {
     setFormItems(
       q.items.length > 0
         ? q.items.map((it) => ({
+            manual: {price: false, rate: false},
             productId: it.productId != null ? String(it.productId) : '',
             description: it.description ?? '',
             quantity: String(it.quantity),
             unitPriceTaxIncluded: String(it.unitPriceTaxIncluded),
+            taxRateBps: String(it.taxRateBps ?? ''),
           }))
         : [emptyFormItem()],
     );
@@ -219,7 +228,7 @@ export function QuotesPage() {
   const removeFormItem = (idx: number) =>
     setFormItems((prev) => prev.filter((_, i) => i !== idx));
 
-  const updateFormItem = (idx: number, field: keyof FormItem, value: string) => {
+  const updateFormItem = (idx: number, field: Exclude<keyof FormItem, 'manual'>, value: string) => {
     setFormItems((prev) =>
       prev.map((it, i) => {
         if (i !== idx) return it;
@@ -229,12 +238,16 @@ export function QuotesPage() {
             return {
               ...it,
               productId: value,
-              description: prod.title ?? prod.name ?? it.description,
-              unitPriceTaxIncluded: prod.priceTaxIncluded != null ? String(prod.priceTaxIncluded) : it.unitPriceTaxIncluded,
+              description: it.description && it.description !== productMap.get(it.productId)?.title
+                ? it.description : prod.title ?? prod.name ?? '',
+              ...fillProduct(it.unitPriceTaxIncluded, it.taxRateBps, prod, it.manual),
             };
           }
         }
-        return { ...it, [field]: value };
+        const manual = {...it.manual};
+        if (field === 'unitPriceTaxIncluded') manual.price = !!value.trim();
+        if (field === 'taxRateBps') manual.rate = value !== '';
+        return { ...it, manual, [field]: value };
       }),
     );
   };
@@ -247,7 +260,8 @@ export function QuotesPage() {
     const items = formItems
       .filter((it) => it.description.trim() || it.unitPriceTaxIncluded.trim() || it.productId.trim())
       .map((it) => ({
-        productId: it.productId.trim() || undefined,
+        productId: it.productId ? Number(it.productId) : undefined,
+        taxRateBps: it.taxRateBps ? Number(it.taxRateBps) : null,
         description: it.description.trim() || undefined,
         quantity: parseNonNegativeInt(it.quantity) || 1,
         unitPriceTaxIncluded: parseNonNegativeInt(it.unitPriceTaxIncluded) ?? 0,
@@ -566,6 +580,7 @@ export function QuotesPage() {
                           placeholder="0"
                         />
                       </label>
+                      <TaxRateField value={it.taxRateBps} change={v => updateFormItem(idx, 'taxRateBps', v)} />
                     </div>
                     <div className="actions" style={{ justifyContent: 'space-between', marginTop: 8 }}>
                       <span className="muted">小計: <strong className="num">{formatYen(sub)}</strong></span>

@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -125,6 +126,7 @@ function failure(problem: unknown) {
 }
 
 export function FixedAssetsPage() {
+  const ask = useQuestion();
   const [tab, setTab] = useState<AssetTab>('assets');
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -192,7 +194,7 @@ export function FixedAssetsPage() {
   };
 
   const remove = async (asset: Asset) => {
-    if (busy || !window.confirm(asset.name + 'を台帳から削除しますか？')) return;
+    if (busy || !await ask(asset.name + 'を台帳から削除しますか？')) return;
     setError('');
     setBusy(true);
     try {

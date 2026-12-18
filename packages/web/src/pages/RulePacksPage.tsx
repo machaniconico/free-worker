@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useSearchParams } from 'react-router-dom';
 import { parseYearInput } from '../lib/yearOptions.js';
 import { missingTarget, useAgendaFocus } from '../lib/agenda.js';
@@ -12,6 +13,7 @@ export function RulePacksPage() {
 }
 
 function DesktopRulePacksPage() {
+  const ask = useQuestion();
   const [packs, setPacks] = useState<RulePackMeta[] | null>(null);
   const [params] = useSearchParams();
   const year = parseYearInput(params.get('fiscalYear') ?? '');
@@ -87,8 +89,8 @@ function DesktopRulePacksPage() {
                     )}
                     {!pack.isActive && pack.sourceOrigin === 'imported' && (
                       <button type="button" className="btn" disabled={pending} aria-label={`${pack.packId} を削除`}
-                        onClick={() => {
-                          if (!window.confirm(`${pack.packId} を削除しますか？`)) return;
+                        onClick={async () => {
+                          if (!await ask(`${pack.packId} を削除しますか？`)) return;
                           void run(async () => {
                             await api.del(`/api/rule-packs/${encodeURIComponent(pack.packId)}`);
                             return `${pack.packId} を削除しました。`;

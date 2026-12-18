@@ -203,6 +203,23 @@ pub fn dispatch(
     };
 
     match (method.as_str(), &segments[1..]) {
+        ("POST", ["products"]) | ("PUT", ["products", _])
+            if !body_val["taxRateBps"].is_null() && !body_val["taxRateBps"].is_i64() =>
+            ApiResponse::err(400, "invalid_tax_rate_bps", None),
+        ("POST", ["sales"]) | ("PUT", ["sales", _])
+            if !body_val["category"].is_null() && !body_val["category"].is_string() =>
+            ApiResponse::err(400, "invalid_category", None),
+        ("POST", ["sales"]) | ("PUT", ["sales", _])
+            if !body_val["expectedPaymentMethod"].is_null() && !body_val["expectedPaymentMethod"].is_string() =>
+            ApiResponse::err(400, "invalid_expected_payment_method", None),
+        ("POST", [kind @ ("expenses" | "quotes" | "sales")]) if body_val.get("idempotencyKey").is_some() =>
+            crate::services::idempotency::create(conn, kind, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
+        (m, ["drafts", rest @ ..]) =>
+            crate::services::form_drafts::route(conn, m, rest, &query, body_val).unwrap_or_else(ApiResponse::from_error),
+        (m, ["pending-deletions", rest @ ..]) =>
+            crate::services::pending_deletions::route(conn, m, rest, &query, body_val, ACTOR, chrono::Utc::now().timestamp_millis()).unwrap_or_else(ApiResponse::from_error),
+        (m, ["attachment-inbox", rest @ ..]) =>
+            crate::services::attachment_inbox::route(conn, &ctx.data_dir, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
         (m, ["closing", "periods", rest @ ..]) =>
             period_guard::route(conn, ctx, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
         (m, ["bank", rest @ ..]) =>
@@ -306,6 +323,9 @@ pub fn dispatch(
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct DeleteAttachmentInput { deletion_reason: String }
+            let body_val = if body_val.is_null() && matches!(attachments::unfiled(conn, id), Ok(true)) {
+                json!({"deletionReason":"未仕分け証憑の破棄"})
+            } else { body_val };
             let input: DeleteAttachmentInput = match parse_body(body_val) {
                 Ok(input) => input,
                 Err(response) => return response,
@@ -427,7 +447,16 @@ pub fn dispatch(
         }
 
         // ---- Products & Subscription Plans ----
-        ("GET", ["products"]) => wrap(list_products(conn)),
+        ("GET", ["products"]) => wrap(list_products(conn).map(|products| {
+            // Keep the v1 list shape for products without an assigned rate.
+            let mut items = json!(products);
+            for item in items.as_array_mut().unwrap() {
+                if item["taxRateBps"].is_null() {
+                    item.as_object_mut().unwrap().remove("taxRateBps");
+                }
+            }
+            items
+        })),
         ("GET", ["products", id_s]) => {
             let Some(id) = parse_id(id_s) else {
                 return ApiResponse::err(400, "invalid_id", None);
@@ -813,6 +842,9 @@ pub fn dispatch(
             };
             match import_expenses_csv(conn, csv_text, ACTOR) {
                 Ok(res) => ApiResponse::ok(res),
+                Err(CoreError::Conflict { code, message }) if code == "attachment_unfiled" => {
+                    ApiResponse::err(409, &code, Some(message))
+                }
                 Err(e @ CoreError::PeriodClosed { .. }) => ApiResponse::from_error(e),
                 Err(e) => ApiResponse::err(400, "invalid_csv", Some(e.to_string())),
             }
@@ -1796,7 +1828,7 @@ pub fn dispatch(
 
         // ---- Agenda ----
         ("GET", ["agenda"]) => {
-            let today = match query.get("today").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            let today = match query.get("today").or_else(|| query.get("asOf")).map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 Some(t) => {
                     if validate_exact_iso_date(t).is_err() {
                         return ApiResponse::err(400, "invalid_today", None);
@@ -1820,7 +1852,7 @@ pub fn dispatch(
                     soon_days,
                     stale_days,
                 },
-            ))
+            ).map(|agenda| json!({"today":agenda.today, "alerts":agenda.alerts, "items":agenda.alerts})))
         }
 
         // ---- Invoices ----

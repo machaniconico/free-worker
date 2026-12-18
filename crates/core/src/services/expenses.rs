@@ -248,9 +248,14 @@ pub fn create_expense_with_tax(
     actor: &str,
 ) -> CoreResult<Expense> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let created = create_expense_in_tx(&tx, request.expense, request.tax, actor)?;
+    let created = create_with_attachment_check(&tx, request, actor)?;
     tx.commit()?;
     Ok(created)
+}
+
+pub(super) fn create_with_attachment_check(conn: &Connection, request: CreateExpenseWithTaxInput, actor: &str) -> CoreResult<Expense> {
+    super::attachments::require_filed(conn, request.expense.attachment_id)?;
+    create_expense_in_tx(conn, request.expense, request.tax, actor)
 }
 
 pub(crate) fn create_expense_in_tx(
@@ -353,6 +358,7 @@ pub fn update_expense_with_tax(
     actor: &str,
 ) -> CoreResult<Option<Expense>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::attachments::require_filed(&tx, request.expense.attachment_id.flatten())?;
     let updated = update_expense_in_tx(&tx, id, request.expense, request.tax, actor)?;
     tx.commit()?;
     Ok(updated)
@@ -422,7 +428,7 @@ fn guard_expenses(conn: &Connection, actor: &str, id: Option<i64>, items: &[(i64
     )
 }
 
-fn guard_expense(conn: &Connection, actor: &str, id: i64, dates: &[&str]) -> CoreResult<()> {
+pub(super) fn guard_expense(conn: &Connection, actor: &str, id: i64, dates: &[&str]) -> CoreResult<()> {
     guard_expenses(conn, actor, Some(id), &[(id, dates)])
 }
 
@@ -536,14 +542,20 @@ pub fn delete_expense(conn: &mut Connection, id: i64, actor: &str) -> CoreResult
     Ok(deleted)
 }
 
-pub(crate) fn delete_expense_in_tx(conn: &Connection, id: i64, actor: &str) -> CoreResult<bool> {
-    let Some(before) = get_expense(conn, id)? else {
-        return Ok(false);
-    };
+pub(super) fn check_delete(conn: &Connection, actor: &str, before: &Expense) -> CoreResult<()> {
+    let id = before.id;
     if fee_link_exists(conn, id)? {
         return Err(linked_fee_error());
     }
     guard_expense(conn, actor, id, &[&before.spent_at])?;
+    Ok(())
+}
+
+pub(crate) fn delete_expense_in_tx(conn: &Connection, id: i64, actor: &str) -> CoreResult<bool> {
+    let Some(before) = get_expense(conn, id)? else {
+        return Ok(false);
+    };
+    check_delete(conn, actor, &before)?;
     backup_deleted_row(conn, actor, ENTITY, id, &before)?;
     write_audit::<_, ()>(
         conn,
@@ -713,6 +725,7 @@ pub fn import_expenses_csv(
                 "attachmentId",
             )?,
         };
+        super::attachments::require_filed(&tx, input.attachment_id)?;
         let tax = ExpenseTaxPatch {
             invoice_status: nullable_text(row.get("invoiceStatus").map(String::as_str)),
             supplier_invoice_no: row

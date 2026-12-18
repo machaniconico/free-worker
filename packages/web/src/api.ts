@@ -17,6 +17,8 @@ interface TauriApiResponse {
 }
 
 interface TauriInternals {
+  transformCallback: (callback: (event: { payload: { dropToken: string } }) => void) => number;
+  unregisterCallback: (id: number) => void;
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
@@ -52,7 +54,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const result = await transport<T>(method, path, body);
   const route = path.split('?')[0] ?? path;
   const preview = route === '/api/legal/generate' && !(body as { save?: boolean } | undefined)?.save;
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !preview &&
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !preview && !route.startsWith('/api/drafts/') &&
       !/\/(preview|print|export|download|calculate|simulate|verify|restore-test)(\/|$)/.test(route)) {
     notifyMutation();
   }
@@ -188,4 +190,93 @@ export interface AiConfig {
   provider: 'none' | 'ollama' | 'lmstudio' | 'gemini_flash';
   endpoint?: string;
   model?: string;
+}
+
+export type EntryKind = 'expense' | 'order';
+export interface DraftPayload<T> { form: T; idempotencyKey: string }
+interface Draft<T> { targetId: number | null; version: number; payload: DraftPayload<T> }
+
+// Serialize autosave, final flush and removal against the latest acknowledged version.
+export function draftStore<T>(kind: EntryKind) {
+  const path = '/api/drafts/' + kind + '/new';
+  let version: number | null = null;
+  let tail = Promise.resolve();
+  function enqueue(work: () => Promise<void>) {
+    const pending = tail.then(work);
+    tail = pending.catch(() => {});
+    return pending;
+  }
+  return {
+    async read() {
+      const { items } = await api.get<{items: Draft<T>[]}>('/api/drafts?formType=' + kind);
+      const row = items.find(item => item.targetId === null);
+      version = row?.version ?? null;
+      return row?.payload;
+    },
+    write: (payload: DraftPayload<T>) => enqueue(async () => {
+      const row = await api.put<Draft<T>>(path, { payload, baseVersion: version });
+      version = row.version;
+    }),
+    clear: () => enqueue(async () => {
+      if (version !== null) await api.del(path);
+      version = null;
+    }),
+  };
+}
+
+export interface PendingDeletion {
+  id: number;
+  entityType: EntryKind;
+  entityId: number;
+  dueAtMs: number;
+  status: string;
+}
+const pendingPath = '/api/pending-deletions';
+export const deletions = {
+  register: (entityType: EntryKind, entityId: number) => api.post<PendingDeletion>(pendingPath, {entityType, entityId}),
+  cancel: (id: number) => api.post(pendingPath + '/' + id + '/cancel'),
+  commit: () => api.post<{committed: number[]; failed: {id: number}[]}>(pendingPath + '/commit-due'),
+  list: (status = 'pending') => api.get<{items: PendingDeletion[]}>(pendingPath + '?status=' + status),
+};
+
+export interface Candidate { value: string; source: string }
+export interface InboxItem {
+  id: number;
+  originalFilename: string;
+  candidates: { dates: Candidate[]; amounts: Candidate[] };
+}
+interface Batch {
+  added: number; duplicate: number; rejected: number;
+  results: {filename: string; outcome: string; reason?: string; deleted?: boolean; reopened?: boolean}[];
+}
+interface Preview {
+  kind: 'text' | 'image' | 'none'; mimeType: string; page: number; pageCount: number;
+  dataBase64: string | null; text: string | null; tooLarge: boolean; truncated: boolean;
+}
+const inboxPath = '/api/attachment-inbox';
+export const inbox = {
+  pick: () => invokeTauri<Batch>('attachment_inbox_pick'),
+  drop: (dropToken: string) => invokeTauri<Batch>('attachment_inbox_drop', {dropToken}),
+  list: (status: string, cursor?: number) =>
+    api.get<{items: InboxItem[]; nextCursor: number | null; counts: {pending: number; skipped: number}}>(
+      inboxPath + '?status=' + status + (cursor ? '&cursor=' + cursor : '')),
+  preview: (id: number, page: number) => api.get<Preview>(inboxPath + '/' + id + '/preview?page=' + page),
+  resolve: (id: number, requestId: string, action: object) =>
+    api.post(inboxPath + '/' + id + '/resolve', {requestId, action}),
+};
+
+// Only the one-use token issued by the native window crosses the IPC boundary.
+export function listenInboxDrop(receive: (token: string) => void, fail: (e: unknown) => void) {
+  const runtime = window.__TAURI_INTERNALS__;
+  if (!runtime) return;
+  let active = true;
+  const event = 'attachment-inbox-drop';
+  const handler = runtime.transformCallback(({payload}) => { if (active) receive(payload.dropToken); });
+  const listening = invokeTauri<number>('plugin:event|listen', {event, target: {kind: 'Any'}, handler});
+  void listening.catch(e => { if (active) fail(e); });
+  return () => {
+    active = false;
+    runtime.unregisterCallback(handler);
+    void listening.then(eventId => invokeTauri('plugin:event|unlisten', {event, eventId})).catch(() => {});
+  };
 }

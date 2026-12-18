@@ -124,6 +124,7 @@ impl DeductionInput {
             .unwrap_or_else(|| old.and_then(|row| row.attachment_id));
         if let Some(id) = attachment_id {
             require_positive_int(id, "attachmentId")?;
+            super::attachments::require_filed(conn, Some(id))?;
             let exists: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ?1)",
                 [id],

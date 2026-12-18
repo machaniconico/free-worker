@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
@@ -7,6 +8,7 @@ interface Product {
   title: string;
   productType: string;
   priceTaxIncluded: number;
+  taxRateBps?: number | null;
   licenseSummary?: string;
   operatingEnvironment?: string;
   refundPolicy?: string;
@@ -32,6 +34,7 @@ const PRODUCT_TYPES = [
 const EMPTY: Product = { sku: '', title: '', productType: 'download', priceTaxIncluded: 0 };
 
 export function ProductsPage() {
+  const ask = useQuestion();
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState<Product>(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
@@ -84,7 +87,7 @@ export function ProductsPage() {
   };
 
   const del = async (id: string) => {
-    if (!confirm('削除しますか？')) return;
+    if (!await ask('削除しますか？')) return;
     try {
       await api.del(`/api/products/${id}`);
       load();
@@ -198,6 +201,8 @@ export function ProductsPage() {
           <span>税込価格(円) *</span>
           <input type="number" value={form.priceTaxIncluded} onChange={(e) => setForm({ ...form, priceTaxIncluded: Number(e.target.value) })} min={0} />
         </label>
+        <TaxRateField value={String(form.taxRateBps ?? '')}
+          change={rate => setForm({...form, taxRateBps: rate === '' ? null : Number(rate)})} />
         <label className="field">
           <span>ライセンス概要</span>
           <input type="text" value={form.licenseSummary ?? ''} onChange={(e) => setForm({ ...form, licenseSummary: e.target.value })} />
@@ -219,4 +224,24 @@ export function ProductsPage() {
       </section>
     </div>
   );
+}
+
+export function TaxRateField({value, change}: {value: string; change: (value: string) => void}) {
+  return <label className="field field-stack"><span>消費税率</span>
+    <select value={value} onChange={e => change(e.target.value)}>
+      <option value="">未設定</option>
+      <option value="0">0%</option>
+      <option value="800">8%</option>
+      <option value="1000">10%</option>
+    </select>
+  </label>;
+}
+
+export interface ProductDefaults { priceTaxIncluded?: number; taxRateBps?: number | null }
+export function fillProduct(price: string, rate: string, product: ProductDefaults,
+  manual = {price: price !== '', rate: rate !== ''}) {
+  return {
+    unitPriceTaxIncluded: manual.price ? price : String(product.priceTaxIncluded ?? ''),
+    taxRateBps: manual.rate ? rate : String(product.taxRateBps ?? ''),
+  };
 }

@@ -26,6 +26,7 @@ pub struct Product {
     pub title: String,
     pub product_type: String,
     pub price_tax_included: i64,
+    pub tax_rate_bps: Option<i64>,
     pub currency: String,
     pub license_summary: Option<String>,
     pub operating_environment: Option<String>,
@@ -71,6 +72,7 @@ pub struct CreateProductInput {
     pub title: String,
     pub product_type: String,
     pub price_tax_included: i64,
+    pub tax_rate_bps: Option<i64>,
     pub currency: Option<String>,
     pub license_summary: Option<String>,
     pub operating_environment: Option<String>,
@@ -85,6 +87,8 @@ pub struct UpdateProductInput {
     pub title: Option<String>,
     pub product_type: Option<String>,
     pub price_tax_included: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
+    pub tax_rate_bps: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     pub currency: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
@@ -134,7 +138,7 @@ struct DeletedProductSnapshot {
 pub fn list_products(conn: &Connection) -> CoreResult<Vec<Product>> {
     let mut stmt = conn.prepare(
         "SELECT id, sku, title, product_type, price_tax_included, currency, license_summary,
-                operating_environment, refund_policy, status, created_at
+                operating_environment, refund_policy, status, created_at, tax_rate_bps
          FROM products ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([], map_product)?;
@@ -148,7 +152,7 @@ pub fn list_products(conn: &Connection) -> CoreResult<Vec<Product>> {
 pub fn get_product(conn: &Connection, id: i64) -> CoreResult<Option<Product>> {
     conn.query_row(
         "SELECT id, sku, title, product_type, price_tax_included, currency, license_summary,
-                operating_environment, refund_policy, status, created_at
+                operating_environment, refund_policy, status, created_at, tax_rate_bps
          FROM products WHERE id = ?1",
         [id],
         map_product,
@@ -176,8 +180,8 @@ pub fn create_product(
     tx.execute(
         "INSERT INTO products
           (sku, title, product_type, price_tax_included, currency, license_summary,
-           operating_environment, refund_policy, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+           operating_environment, refund_policy, status, tax_rate_bps)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             sku,
             title,
@@ -187,7 +191,8 @@ pub fn create_product(
             license_summary,
             operating_environment,
             refund_policy,
-            status
+            status,
+            validate_rate(input.tax_rate_bps)?
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -256,7 +261,7 @@ pub fn update_product(
     tx.execute(
         "UPDATE products SET
            sku = ?1, title = ?2, product_type = ?3, price_tax_included = ?4, currency = ?5,
-           license_summary = ?6, operating_environment = ?7, refund_policy = ?8, status = ?9
+           license_summary = ?6, operating_environment = ?7, refund_policy = ?8, status = ?9, tax_rate_bps = ?11
          WHERE id = ?10",
         params![
             sku,
@@ -268,7 +273,8 @@ pub fn update_product(
             operating_environment,
             refund_policy,
             status,
-            id
+            id,
+            validate_rate(input.tax_rate_bps.unwrap_or(before.tax_rate_bps))?
         ],
     )?;
     let after = get_product(&tx, id)?
@@ -367,7 +373,9 @@ pub fn create_subscription_plan(
     let post_cancel = nullable_text(input.post_cancel_access_policy.as_deref());
 
     if get_product(conn, product_id)?.is_none() {
-        return Err(CoreError::validation(format!("product not found: {product_id}")));
+        return Err(CoreError::validation(format!(
+            "product not found: {product_id}"
+        )));
     }
 
     let tx = conn.transaction()?;
@@ -416,7 +424,9 @@ pub fn update_subscription_plan(
         None => before.product_id,
     };
     if get_product(conn, product_id)?.is_none() {
-        return Err(CoreError::validation(format!("product not found: {product_id}")));
+        return Err(CoreError::validation(format!(
+            "product not found: {product_id}"
+        )));
     }
     let plan_name = match input.plan_name {
         Some(v) => require_text(Some(&v), "planName")?,
@@ -616,6 +626,7 @@ fn map_product(row: &rusqlite::Row<'_>) -> rusqlite::Result<Product> {
         refund_policy: row.get(8)?,
         status: row.get(9)?,
         created_at: row.get(10)?,
+        tax_rate_bps: row.get(11)?,
     })
 }
 
@@ -631,4 +642,31 @@ fn map_plan(row: &rusqlite::Row<'_>) -> rusqlite::Result<SubscriptionPlan> {
         post_cancel_access_policy: row.get(7)?,
         created_at: row.get(8)?,
     })
+}
+
+fn validate_rate(rate: Option<i64>) -> CoreResult<Option<i64>> {
+    match rate {
+        None | Some(0 | 800 | 1000) => Ok(rate),
+        _ => Err(super::records::invalid("invalid_tax_rate_bps")),
+    }
+}
+
+pub(super) fn item_values(
+    conn: &Connection,
+    product_id: Option<i64>,
+    price: Option<i64>,
+    rate: Option<i64>,
+) -> CoreResult<(i64, Option<i64>)> {
+    let product = product_id
+        .filter(|_| price.is_none() || rate.is_none())
+        .map(|id| get_product(conn, id))
+        .transpose()?
+        .flatten();
+    let price = price
+        .or_else(|| product.as_ref().map(|p| p.price_tax_included))
+        .ok_or_else(|| super::records::invalid("unit_price_required"))?;
+    Ok((
+        crate::util::validate::require_non_negative_int(price, "unitPriceTaxIncluded")?,
+        validate_rate(rate.or_else(|| product.and_then(|p| p.tax_rate_bps)))?,
+    ))
 }

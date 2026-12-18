@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
-import { Drawer } from '../components/Drawer.js';
+import { EntryDrawer } from '../components/Drawer.js';
 import { DataTable } from '../components/DataTable.js';
 import { type LedgerRow, useLedgerDetail, yen } from '../lib/ledgerList.js';
 import { useToast } from '../components/ToastProvider.js';
@@ -33,6 +33,7 @@ interface ExpenseRow extends LedgerRow {
 }
 
 interface Expense {
+  paymentMethod?: string | null;
   id?: number;
   spentAt: string;
   vendor?: string | null;
@@ -80,6 +81,7 @@ type AttachmentFilter = 'all' | 'missing';
 
 
 interface ExpenseFormState {
+  paymentMethod: string;
   spentAt: string;
   vendor: string;
   category: string;
@@ -93,6 +95,7 @@ interface ExpenseFormState {
 
 const makeEmptyForm = (): ExpenseFormState => ({
   spentAt: todayStr(),
+  paymentMethod: '',
   vendor: '',
   category: '',
   amountText: '',
@@ -166,7 +169,7 @@ export function ExpensesPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(loadSummary, [month]);
+  useEffect(loadSummary, [month, toast.deletionRevision.expense]);
   const load = () => {
     setRevision(v => v + 1);
     loadSummary();
@@ -210,6 +213,7 @@ export function ExpensesPage() {
     setEditingId(row.id ?? null);
     setForm({
       spentAt: row.spentAt || todayStr(),
+      paymentMethod: row.paymentMethod ?? '',
       vendor: row.vendor ?? '',
       category: row.category,
       amountText: String(row.amountTaxIncluded),
@@ -229,6 +233,7 @@ export function ExpensesPage() {
     setEditingId(null);
     setForm({
       spentAt: todayStr(),
+      paymentMethod: row.paymentMethod ?? '',
       vendor: row.vendor ?? '',
       category: row.category,
       amountText: String(row.amountTaxIncluded),
@@ -243,8 +248,7 @@ export function ExpensesPage() {
     toast.info('経費を複製しました。日付・金額・証憑を確認して登録してください。');
   };
 
-  const saveExpense = async (ev: React.FormEvent) => {
-    ev.preventDefault();
+  const saveExpense = async (idempotencyKey: string) => {
     setFormError(null);
     if (!form.spentAt.trim() || !form.category.trim()) {
       setFormError('支出日とカテゴリを入力してください。');
@@ -267,6 +271,7 @@ export function ExpensesPage() {
 
     const body: Record<string, unknown> = {
       spentAt: form.spentAt,
+      paymentMethod: form.paymentMethod.trim() || null,
       vendor: form.vendor.trim() || null,
       category: form.category.trim(),
       amountTaxIncluded: amount,
@@ -286,11 +291,11 @@ export function ExpensesPage() {
         await api.put<Expense>('/api/expenses/' + editingId, body);
         toast.success('経費を更新しました。');
       } else {
-        await api.post<Expense>('/api/expenses', body);
+        await api.post<Expense>('/api/expenses', {...body, idempotencyKey});
         toast.success('経費を登録しました。');
       }
-      setDrawerOpen(false);
       load();
+      return true;
     } catch (problem: unknown) {
       setFormError(toJapaneseError(problem));
     } finally {
@@ -302,10 +307,8 @@ export function ExpensesPage() {
     if (!deleteExpenseTarget?.id) return;
     setSaving(true);
     try {
-      await api.del('/api/expenses/' + deleteExpenseTarget.id);
-      toast.success('経費を削除しました（監査ログに記録済み）。');
+      await toast.schedule('expense', Number(deleteExpenseTarget.id));
       setDeleteExpenseTarget(null);
-      load();
     } catch (problem: unknown) {
       toast.error(toJapaneseError(problem));
     } finally {
@@ -455,7 +458,7 @@ export function ExpensesPage() {
         <div className="card-header">
           <h2>経費一覧（{scope === 'month' ? `${month}分` : '全期間'}）</h2>
         </div>
-        <DataTable<ExpenseRow> kind="expenses" revision={revision} reload={load} onCategories={setCategories}
+        <DataTable<ExpenseRow> kind="expenses" revision={revision + toast.deletionRevision.expense} reload={load} onCategories={setCategories}
           filters={new URLSearchParams({scope, month, q: keyword, att: attFilter, category: searchParams.get('category') ?? ''}).toString()}
           columns={['支出日', '取引先', 'カテゴリ', '税込金額', '消費税', 'インボイス', '事業利用率', '証憑', '操作']}
           cells={row => <>
@@ -587,27 +590,19 @@ export function ExpensesPage() {
       </datalist>
 
       {/* 経費登録・編集ドロワー */}
-      <Drawer
-        open={drawerOpen}
+      {drawerOpen && <EntryDrawer kind="expense" editing={editingId !== null} save={saveExpense}
+        value={form} restore={setForm}
+        next={() => ({...makeEmptyForm(), spentAt: form.spentAt, category: form.category, paymentMethod: form.paymentMethod})}
         title={editingId === null ? '経費を登録' : '経費を編集'}
         onClose={() => setDrawerOpen(false)}
       >
-        <form
-          onSubmit={(ev) => void saveExpense(ev)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              e.currentTarget.requestSubmit();
-            }
-          }}
-        >
           <label className="field field-stack">
             <span>支出日 <span className="req">必須</span></span>
             <input type="date" value={form.spentAt} onChange={(e) => setForm({ ...form, spentAt: e.target.value })} required autoFocus />
           </label>
           <label className="field field-stack" style={{ marginTop: 12 }}>
             <span>取引先</span>
-            <input type="text" value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} placeholder="例: AWS / さくらインターネット" />
+            <input type="text" data-entry-focus value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} placeholder="例: AWS / さくらインターネット" />
           </label>
           <label className="field field-stack" style={{ marginTop: 12 }}>
             <span>カテゴリ <span className="req">必須</span></span>
@@ -630,6 +625,9 @@ export function ExpensesPage() {
               placeholder="例: 12800（全角・カンマ可）"
               required
             />
+          </label>
+          <label className="field field-stack entry-gap"><span>支払方法</span>
+            <input value={form.paymentMethod} onChange={e => setForm({...form, paymentMethod: e.target.value})} />
           </label>
           {desktop && (
             <>
@@ -689,21 +687,12 @@ export function ExpensesPage() {
 
           {formError && <p className="error" role="alert" style={{ marginTop: 12 }}>{formError}</p>}
 
-          <div className="actions" style={{ marginTop: 18 }}>
-            <button type="submit" className="btn primary" disabled={saving}>
-              {saving ? '保存中…' : editingId === null ? '登録する (Ctrl+Enter)' : '更新する (Ctrl+Enter)'}
-            </button>
-            <button type="button" className="btn" onClick={() => setDrawerOpen(false)}>
-              キャンセル
-            </button>
-          </div>
-        </form>
-      </Drawer>
+      </EntryDrawer>}
 
       <ConfirmDialog
         open={deleteExpenseTarget !== null}
         title="経費を削除しますか？"
-        message="この操作は取り消せません。削除操作は監査ログに記録されます。"
+        message="削除待ちに登録します。10秒以内は通知から元に戻せます。"
         details={
           deleteExpenseTarget
             ? [

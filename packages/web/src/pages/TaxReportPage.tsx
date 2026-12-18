@@ -1,3 +1,4 @@
+import { useQuestion } from '../components/ConfirmDialog.js';
 import { TaxFilingSheetPanel } from './TaxFilingSheetPanel.js';
 import { missingTarget } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
@@ -380,6 +381,7 @@ const EMPTY_DEDUCTION = {
 };
 
 function TaxReservePanel({ year, payrollEnabled, sideJobEnabled }: { year: number; payrollEnabled: boolean; sideJobEnabled: boolean }) {
+  const ask = useQuestion();
   const [estimate, setEstimate] = useState<TaxReserveEstimate | null>(null);
   const [snapshotPreview, setSnapshotPreview] = useState<ReserveSnapshotRow | null>(null);
   const [deductions, setDeductions] = useState<DeductionRow[]>([]);
@@ -494,8 +496,8 @@ function TaxReservePanel({ year, payrollEnabled, sideJobEnabled }: { year: numbe
     setTransfer({ transferDate: todayForYear(year), amount: '', note: '' });
   }, '振替を保存しました');
 
-  const remove = (resource: string, id: number, label: string) => {
-    if (!confirm(label + 'を削除しますか？')) return;
+  const remove = async (resource: string, id: number, label: string) => {
+    if (!await ask(label + 'を削除しますか？')) return;
     void mutate(async () => {
       await api.del(RESERVE_PATH + '/' + resource + '/' + id);
       if (resource === 'deductions' && deductionId === id) {
@@ -703,8 +705,8 @@ function TaxReservePanel({ year, payrollEnabled, sideJobEnabled }: { year: numbe
                 <td className="num">{formatYen(row.totalTaxReserveNeeded)}</td><td className="num">{formatYen(row.monthlyReserveTarget)}</td>
                 <td>
                   <button type="button" className="btn" onClick={() => setSnapshotPreview(row)}>表示</button>{' '}
-                  <button type="button" className="btn" disabled={saving || !estimate} onClick={() => {
-                    if (confirm('現在の試算条件で、この保存結果を更新しますか？')) saveSnapshot(row.id);
+                  <button type="button" className="btn" disabled={saving || !estimate} onClick={async () => {
+                    if (await ask('現在の試算条件で、この保存結果を更新しますか？', '更新する')) saveSnapshot(row.id);
                   }}>現在の入力で更新</button>{' '}
                   <button type="button" className="btn" disabled={saving} onClick={() => remove('snapshots', row.id, '保存した試算')}>削除</button>
                 </td>
