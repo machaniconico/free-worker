@@ -380,13 +380,13 @@ describe('ワークスペースと静的描画', () => {
     expect(html).not.toMatch(/<(input|button|form)\b/);
   });
 
-  it('デスクトップの銀行消込で4タブを表示し、未消込の明細を初期選択する', () => {
+  it('デスクトップの銀行消込で5タブを表示し、未消込の明細を初期選択する', () => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: { invoke: vi.fn() } });
     const html = renderToStaticMarkup(createElement(BankReconciliationPage));
     expect(html).toContain('<h1>銀行消込</h1>');
     expect(html).toContain('aria-label="銀行消込の画面"');
     expect([...html.matchAll(/<button[^>]*role="tab"[^>]*>(.*?)<\/button>/g)].map((match) => match[1]))
-      .toEqual(['未消込の明細', '承認待ち・消込済み', '口座・CSV取込', '分類ルール']);
+      .toEqual(['未消込の明細', '承認待ち・消込済み', 'プラットフォーム精算', '口座・CSV取込', '分類ルール']);
     expect(html).toMatch(/id="bank-tab-unmatched"[^>]*aria-selected="true"/);
     expect(html).toContain('id="bank-panel-unmatched" aria-labelledby="bank-tab-unmatched"');
     expect(html).toContain('role="status">読み込み中…');
@@ -621,6 +621,7 @@ describe('Wave 11 の操作と非同期応答', () => {
     let revision = 0;
     let list = Array.from({ length: 201 }, (_, i) => ({ id: i + 1 }));
     vi.spyOn(api, 'get').mockImplementation(async (path) => {
+      if (path.startsWith('/api/bank/withdrawal-reconciliations')) return { items: [] };
       if (path.endsWith('status=staged')) return list;
       if (path.endsWith('status=confirmed')) return [];
       return { id: Number(path.split('/').pop()), digest: '合成', bankTransactionId: null, lines: [] };

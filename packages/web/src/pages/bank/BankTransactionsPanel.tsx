@@ -8,6 +8,8 @@ import {
   type CandidatesResponse, type Customer, type ExcludeReason, type StageSuggestedResponse,
 } from '../../lib/wave11.js';
 
+import { WithdrawalEditor } from './Withdrawals.js';
+
 const PAGE = 50;
 
 /** N:1 消込候補の提示。ステージするだけで、入金記録は承認まで作られない。 */
@@ -119,7 +121,8 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [candidateFor, setCandidateFor] = useState<number | null>(null);
   const [excluding, setExcluding] = useState<BankTransaction | null>(null);
-  const [staged, setStaged] = useState<StageSuggestedResponse | null>(null);
+  const [notice, setNotice] = useState('');
+  const [staged, setStaged] = useState<{ staged: unknown[]; skipped: StageSuggestedResponse['skipped'] } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const query = (() => {
@@ -135,22 +138,26 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
 
   useEffect(() => {
     let active = true;
-    setError(''); setExcluding(null);
+    setError(''); setExcluding(null); setCandidateFor(null); setData(null); setSelected(new Set());
     void api.get<BankTransactionsResponse>(`/api/bank/transactions?${query}`)
       .then((r) => { if (active) { setData(r); setSelected(new Set()); } })
       .catch((e: unknown) => { if (active) setError(apiMessage(e)); });
     return () => { active = false; };
   }, [query, revision]);
 
-  const selectable = (data?.items ?? []).filter((t) => t.direction === 'in' && t.matchStatus === 'unmatched');
+  const selectable = (data?.items ?? []).filter((t) => t.matchStatus === 'unmatched');
+  const selectedDirection = selectable.find(t => selected.has(t.id))?.direction;
+  const withdrawal = data?.items.find(t => t.id === candidateFor && t.direction === 'out');
   const toggle = (id: number) => setSelected((prev) => {
     const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next;
   });
   const stageSuggested = async () => {
-    setBusy(true); setError(''); setStaged(null);
+    setBusy(true); setError(''); setStaged(null); setNotice('');
     try {
-      const res = await api.post<StageSuggestedResponse>('/api/bank/reconciliations/stage-suggested',
-        { transactionIds: [...selected].slice(0, 200), minScore: 80 });
+      const transactionIds = [...selected].slice(0, 200);
+      const res = selectedDirection === 'out'
+        ? await api.post<{ staged: unknown[]; skipped: StageSuggestedResponse['skipped'] }>('/api/bank/withdrawals/stage-suggested', { transactionIds })
+        : await api.post<StageSuggestedResponse>('/api/bank/reconciliations/stage-suggested', { transactionIds, minScore: 80 });
       setStaged(res); onChanged();
     } catch (e) { setError(apiMessage(e)); }
     finally { setBusy(false); }
@@ -177,8 +184,9 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
     </section>
 
     {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p role="status" className="saved">{notice}</p>}
     {staged && <section className="card notice notice-info" role="status" aria-label="一括ステージの結果">
-      <p><b>{staged.staged.length}件をステージしました。</b>まだ入金記録は作られていません。「承認待ち」で内容を確認して承認してください。</p>
+      <p><b>{staged.staged.length}件をステージしました。</b>「承認待ち」で内容を確認して承認してください。</p>
       {staged.skipped.length > 0 && <details open><summary>ステージしなかった明細 {staged.skipped.length}件</summary>
         <ul>{staged.skipped.map((s) => <li key={s.transactionId}>明細#{s.transactionId}: {SKIP_LABELS[s.code] ?? s.code}</li>)}</ul></details>}
     </section>}
@@ -186,8 +194,8 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
     <section className="card" aria-label="銀行明細">
       <div className="card-header"><h2>銀行明細 <small>{total}件</small></h2>
         <button type="button" className="btn" disabled={busy || selected.size === 0} onClick={() => void stageSuggested()}>
-          選択した{selected.size}件の最上位候補をステージ</button></div>
-      <p className="muted">自動で確定することはありません。ステージした内容は「承認待ち」で確認してから承認します。</p>
+          選択した{selected.size}件の{selectedDirection === 'out' ? '出金提案' : '最上位候補'}をステージ</button></div>
+      <p className="muted">入金と出金は分けて選択してください。ステージした内容は「承認待ち」で確認してから承認します。</p>
       {!data && !error && <p role="status">読み込み中…</p>}
       {data && data.items.length === 0 && <p>該当する明細はありません。</p>}
       {data && data.items.length > 0 && <div className="table-wrap">
@@ -196,7 +204,7 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
             <th className="num">金額</th><th>状態</th><th>ルール提案</th><th>操作</th></tr></thead>
           <tbody>{data.items.map((t) => <tr key={t.id} aria-selected={selected.has(t.id)}>
             <td>{selectable.includes(t) && <input type="checkbox" aria-label={`${t.description}を選択`}
-              checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}</td>
+              disabled={busy || (!!selectedDirection && selectedDirection !== t.direction)} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}</td>
             <td>{t.bookedOn}</td><td>{accountName(t.bankAccountId)}</td><td>{t.description}</td>
             <td className={t.direction === 'in' ? 'num num-positive' : 'num'}>
               {t.direction === 'in' ? '' : '−'}{formatYen(t.amount)}</td>
@@ -206,8 +214,8 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
             <td><div className="actions">
               {t.matchStatus === 'excluded' && <button type="button" className="btn sm"
                 onClick={() => { setCandidateFor(null); setExcluding(t); }}>除外解除</button>}
-              {t.direction === 'in' && t.matchStatus === 'unmatched' && <>
-                <button type="button" className="btn sm" onClick={() => { setExcluding(null); setCandidateFor(t.id); }}>候補を見る</button>
+              {t.matchStatus === 'unmatched' && <>
+                <button type="button" className="btn sm" onClick={() => { setExcluding(null); setNotice(''); setStaged(null); setCandidateFor(t.id); }}>{t.direction === 'out' ? '出金消込' : '候補を見る'}</button>
                 <button type="button" className="btn sm" onClick={() => { setCandidateFor(null); setExcluding(t); }}>除外</button>
                 <button type="button" className="btn sm" onClick={() => onMakeRule(t)}>ルールにする</button></>}
             </div></td></tr>)}</tbody>
@@ -218,7 +226,9 @@ export function BankTransactionsPanel({ accounts, customers, revision, onChanged
         <button type="button" className="btn sm" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>次へ</button></div>}
     </section>
 
-    {candidateFor !== null && <CandidatesCard transactionId={candidateFor} customers={customers}
+    {withdrawal ? <WithdrawalEditor key={withdrawal.id} tx={withdrawal} onClose={() => setCandidateFor(null)}
+      onDone={() => { setNotice('出金明細 #' + withdrawal.id + ' を承認待ちに追加しました。'); setCandidateFor(null); onChanged(); }} />
+      : candidateFor !== null && <CandidatesCard transactionId={candidateFor} customers={customers}
       onClose={() => setCandidateFor(null)} onStaged={() => { setCandidateFor(null); onChanged(); }} />}
     {excluding && <ExcludeForm key={excluding.id} tx={excluding} onCancel={() => setExcluding(null)}
       onDone={() => { setExcluding(null); onChanged(); }} />}

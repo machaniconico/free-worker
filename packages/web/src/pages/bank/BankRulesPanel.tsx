@@ -1,8 +1,9 @@
+import { useBankData } from './BankReview.js';
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
-  apiMessage, buildRuleBody, EXCLUDE_REASON_LABELS, ruleToForm,
+  apiMessage, buildRuleBody, describeSuggestion, EXCLUDE_REASON_LABELS, ruleToForm,
   type BankAccount, type ClassificationRule, type Customer, type RuleForm,
 } from '../../lib/wave11.js';
 
@@ -13,6 +14,7 @@ export function RuleEditor({ initial, accounts, customers, busy, error, onSubmit
   initial: RuleForm; accounts: BankAccount[]; customers: Customer[]; busy: boolean; error: string;
   onSubmit: (form: RuleForm) => void; onCancel: () => void;
 }) {
+  const vendors = useBankData<{ id: number; name: string; isActive: boolean }[]>('/api/vendors');
   const [form, setForm] = useState<RuleForm>(initial);
   const set = <K extends keyof RuleForm>(key: K, value: RuleForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   return <form className="card" aria-label="分類ルールの編集" onSubmit={(e) => { e.preventDefault(); onSubmit(form); }}>
@@ -20,14 +22,17 @@ export function RuleEditor({ initial, accounts, customers, busy, error, onSubmit
     <p className="muted">ルールは「提案」を出すだけです。明細・消込・入金を自動で書き換えることはありません。</p>
     {error && <p className="error" role="alert">{error}</p>}
     <fieldset className="form-grid bank-fieldset" disabled={busy}>
-      <label className="field field-stack"><span>ルール名</span><input value={form.name} onChange={(e) => set('name', e.target.value)} required /></label>
+      <label className="field field-stack"><span>ルール名</span><input autoFocus value={form.name} onChange={(e) => set('name', e.target.value)} required /></label>
       <label className="field field-stack"><span>摘要に含まれる文字列(2文字以上)</span>
         <input value={form.pattern} onChange={(e) => set('pattern', e.target.value)} required /></label>
       <label className="field field-stack"><span>照合方法</span>
         <select value={form.matchType} onChange={(e) => set('matchType', e.target.value)}>
           {Object.entries(MATCH_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <label className="field field-stack"><span>対象</span>
-        <select value={form.direction} onChange={(e) => set('direction', e.target.value)}>
+        <select value={form.direction} onChange={e => {
+          const direction = e.target.value;
+          setForm({ ...form, direction, action: form.action === 'exclude' ? 'exclude' : direction === 'out' ? 'expense_proposal' : 'customer' });
+        }}>
           {Object.entries(DIRECTION_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       <label className="field field-stack"><span>口座</span>
         <select value={form.bankAccountId} onChange={(e) => set('bankAccountId', e.target.value)}>
@@ -40,8 +45,28 @@ export function RuleEditor({ initial, accounts, customers, busy, error, onSubmit
         <input type="number" min={0} value={form.amountMax} onChange={(e) => set('amountMax', e.target.value)} /></label>
       <label className="field field-stack"><span>提案する内容</span>
         <select value={form.action} onChange={(e) => set('action', e.target.value as RuleForm['action'])}>
-          <option value="customer">この顧客からの入金</option><option value="exclude">消込の対象から外す</option></select></label>
-      {form.action === 'customer' ? <label className="field field-stack"><span>顧客</span>
+          {form.direction === 'out' ? <>
+            <option value="expense_proposal">経費テンプレート・支払先</option>
+            <option value="withdrawal_kind">出金区分</option>
+          </> : <option value="customer">この顧客からの入金</option>}<option value="exclude">消込の対象から外す</option></select></label>
+      {form.action === 'expense_proposal' ? <>
+        {vendors.feedback}
+        <label className="field field-stack">支払先
+          <select value={form.vendorId ?? ''} onChange={e => set('vendorId', Number(e.target.value) || null)}>
+            <option value="">指定なし</option>
+            {vendors.data?.filter(v => v.isActive).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select></label>
+        <label className="field field-stack">経費科目<input required maxLength={100} value={form.expenseCategory ?? ''} onChange={e => set('expenseCategory', e.target.value)} /></label>
+        <label className="field field-stack">請求書区分<select value={form.invoiceStatus ?? ''} onChange={e => set('invoiceStatus', e.target.value || null)}>
+          <option value="">支払先から判定</option><option value="qualified">適格</option><option value="non_qualified">非適格</option>
+          <option value="tax_exempt_or_out_of_scope">免税・対象外</option></select></label>
+        <label className="field field-stack">税率<select value={form.taxRateBps ?? ''} onChange={e => set('taxRateBps', e.target.value ? Number(e.target.value) : null)}>
+          <option value="">既定</option><option value="1000">10%</option><option value="800">8%</option><option value="0">0%</option></select></label>
+      </> : form.action === 'withdrawal_kind' ? <label className="field field-stack">出金区分
+        <select required value={form.withdrawalKind ?? ''} onChange={e => set('withdrawalKind', e.target.value as RuleForm['withdrawalKind'])}>
+          <option value="">選択してください</option><option value="owner_draw">事業主貸</option>
+          <option value="transfer">口座間振替</option><option value="tax_remittance">納税・源泉納付</option></select>
+      </label> : form.action === 'customer' ? <label className="field field-stack"><span>顧客</span>
         <select value={form.customerId} onChange={(e) => set('customerId', e.target.value)}>
           <option value="">選択してください</option>
           {customers.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}</select></label>
@@ -59,12 +84,13 @@ export function RuleEditor({ initial, accounts, customers, busy, error, onSubmit
   </form>;
 }
 
-export function BankRulesPanel({ accounts, customers, prefill, onPrefillUsed }: {
-  accounts: BankAccount[]; customers: Customer[]; prefill: string | null; onPrefillUsed: () => void;
+export function BankRulesPanel({ accounts, customers, prefill, outbound, onPrefillUsed }: {
+  accounts: BankAccount[]; customers: Customer[]; prefill: string | null; outbound?: boolean; onPrefillUsed: () => void;
 }) {
   const [rules, setRules] = useState<ClassificationRule[] | null>(null);
   const [edit, setEdit] = useState<ClassificationRule | 'new' | null>(prefill ? 'new' : null);
   const [deleteTarget, setDeleteTarget] = useState<ClassificationRule | null>(null);
+  const [isOut, setIsOut] = useState(outbound);
   const [initialPattern, setInitialPattern] = useState(prefill ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -73,6 +99,7 @@ export function BankRulesPanel({ accounts, customers, prefill, onPrefillUsed }: 
   useEffect(() => { if (prefill) { setInitialPattern(prefill); setEdit('new'); onPrefillUsed(); } }, [prefill, onPrefillUsed]);
   useEffect(() => {
     let active = true;
+    setError('');
     void api.get<ClassificationRule[]>('/api/bank/rules')
       .then((r) => { if (active) setRules(r); })
       .catch((e: unknown) => { if (active) setError(apiMessage(e)); });
@@ -100,13 +127,13 @@ export function BankRulesPanel({ accounts, customers, prefill, onPrefillUsed }: 
     catch (e) { setError(apiMessage(e)); }
     finally { setDeleteTarget(null); setBusy(false); }
   };
-  const customerName = (id: number | null) => customers.find((c) => c.id === id)?.displayName ?? `#${id}`;
 
   return <div role="tabpanel" id="bank-panel-rules" aria-labelledby="bank-tab-rules">
     <section className="card" aria-label="分類ルール一覧">
+      {!rules && !error && <p role="status">読み込み中…</p>}
       <div className="card-header"><h2>分類ルール</h2>
-        <button type="button" className="btn primary" disabled={busy} onClick={() => { setInitialPattern(''); setError(''); setEdit('new'); }}>ルールを追加</button></div>
-      {error && !edit && <p className="error" role="alert">{error}</p>}
+        <button type="button" className="btn primary" disabled={busy} onClick={() => { setInitialPattern(''); setIsOut(false); setError(''); setEdit('new'); }}>ルールを追加</button></div>
+      {error && !edit && <p className="error" role="alert">{error} <button type="button" className="btn sm" onClick={() => setRevision(n => n + 1)}>再読込</button></p>}
       {rules && rules.length === 0 && <p>ルールはまだありません。明細の「ルールにする」からも作れます。</p>}
       {rules && rules.length > 0 && <div className="table-wrap">
         <table className="data-table"><caption className="sr-only">分類ルール</caption>
@@ -114,7 +141,7 @@ export function BankRulesPanel({ accounts, customers, prefill, onPrefillUsed }: 
           <tbody>{rules.map((r) => <tr key={r.id}>
             <td className="num">{r.priority}</td><td>{r.name}</td>
             <td>{DIRECTION_LABELS[r.direction]}・摘要が「{r.pattern}」{MATCH_LABELS[r.matchType]}</td>
-            <td>{r.action === 'customer' ? `顧客: ${customerName(r.customerId)}` : `除外: ${r.excludeReason ? EXCLUDE_REASON_LABELS[r.excludeReason] : ''}`}</td>
+            <td>{describeSuggestion({ ...r, ruleId: r.id }, customers)}</td>
             <td>{r.enabled ? <span className="badge badge-ok">有効</span> : <span className="badge badge-muted">無効</span>}</td>
             <td><div className="actions">
               <button type="button" className="btn sm" disabled={busy} onClick={() => { setError(''); setEdit(r); }}>編集</button>
@@ -122,7 +149,8 @@ export function BankRulesPanel({ accounts, customers, prefill, onPrefillUsed }: 
           </tr>)}</tbody></table></div>}
     </section>
     {edit && <RuleEditor key={edit === 'new' ? `new:${initialPattern}` : edit.id}
-      initial={ruleToForm(edit === 'new' ? null : edit, initialPattern)} accounts={accounts} customers={customers}
+      initial={edit === 'new' && isOut ? { ...ruleToForm(null, initialPattern), action: 'expense_proposal', direction: 'out' }
+        : ruleToForm(edit === 'new' ? null : edit, initialPattern)} accounts={accounts} customers={customers}
       busy={busy} error={error} onSubmit={(f) => void save(f)} onCancel={() => { setEdit(null); setError(''); }} />}
     {deleteTarget && <ConfirmDialog open title={`分類ルール「${deleteTarget.name}」を削除しますか？`}
       message="削除した分類ルールは今後の提案に使われなくなります。" confirmLabel="削除する" danger busy={busy}

@@ -1,3 +1,4 @@
+import { WithdrawalQueue } from './Withdrawals.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -114,6 +115,7 @@ export function BankStagingPanel({ revision, year, onChanged }: { revision: numb
   };
 
   return <div role="tabpanel" id="bank-panel-staged" aria-labelledby="bank-tab-staged">
+    <WithdrawalQueue revision={revision} onChanged={onChanged} />
     {error && <p className="error" role="alert">{error}</p>}
     {message && <p className="saved" role="status">{message}</p>}
     {block && <ClosingOverridePrompt block={block.info} busy={busy} year={year}

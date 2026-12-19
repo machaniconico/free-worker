@@ -27,6 +27,7 @@ export function ClosingActionForm({ pending, busy, error, onSubmit, onCancel }: 
     <h3>{periodLabel(period.key)}を{ACTION_LABELS[action]}する</h3>
     {action === 'soft' && <p>仮締めすると、この期間の帳簿への書込みは理由を残した上書きが必要になります。</p>}
     {action === 'hard' && <p>確定締めすると、この期間の帳簿は変更できません。解除には理由が必要です{period.kind === 'year' ? '(年次の解除はバックアップも取ります)' : ''}。</p>}
+    {!reopening && !!period.counts.unmatchedWithdrawals && <p className="notice notice-warn">未消込の出金が{period.counts.unmatchedWithdrawals}件あります。</p>}
     {reopening && <p>解除すると再び帳簿を変更できます。解除した事実と理由は監査ログに残ります。</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <fieldset className="form-grid bank-fieldset" disabled={busy}>
@@ -45,11 +46,15 @@ export function ClosingActionForm({ pending, busy, error, onSubmit, onCancel }: 
   </form>;
 }
 
-function PeriodRow({ p, yearStatus, today, busy, start }: {
+type Policy = { unmatchedWithdrawalsOnHardLock: 'warn' | 'block' };
+const policyPath = '/api/settings/reconciliation-policy';
+
+export function PeriodRow({ p, yearStatus, today, busy, start }: {
   p: ClosingPeriod; yearStatus: ClosingPeriod['status']; today: string; busy: boolean; start: (a: ClosingAction) => void;
 }) {
   const actions = allowedActions(p, yearStatus, today);
-  const open = p.counts.unmatchedDeposits + p.counts.stagedReconciliations;
+  const withdrawals = p.counts.unmatchedWithdrawals ?? 0;
+  const open = withdrawals + p.counts.unmatchedDeposits + p.counts.stagedReconciliations;
   const label = PERIOD_STATUS_LABELS[p.effectiveStatus];
   return <tr>
     <td>{periodLabel(p.key)}</td>
@@ -58,6 +63,7 @@ function PeriodRow({ p, yearStatus, today, busy, start }: {
       {p.reopenReason && <span className="muted"> 解除理由: {p.reopenReason}</span>}</td>
     <td className="num">{p.counts.unmatchedDeposits > 0
       ? <span className="badge badge-warn">{p.counts.unmatchedDeposits}</span> : '0'}</td>
+    <td className="num">{withdrawals > 0 ? <span className="badge badge-warn">{withdrawals}</span> : '0'}</td>
     <td className="num">{p.counts.stagedReconciliations > 0
       ? <span className="badge badge-warn">{p.counts.stagedReconciliations}</span> : '0'}</td>
     <td><div className="actions">{actions.length === 0 ? <span className="muted">—</span> : actions.map((a) =>
@@ -74,11 +80,30 @@ export function ClosingPanel({ year, onChanged }: { year: number; onChanged?: ()
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [policy, setPolicy] = useState<Policy>();
+  const [policyError, setPolicyError] = useState('');
   const today = todayStr();
 
   useEffect(() => {
     let active = true;
-    setData(null); setError('');
+    setPolicyError('');
+    void api.get<Policy>(policyPath).then(value => { if (active) setPolicy(value); })
+      .catch(e => { if (active) setPolicyError(apiMessage(e)); });
+    return () => { active = false; };
+  }, [revision]);
+
+  async function savePolicy(value: string) {
+    setBusy(true); setPolicyError(''); setNotice('');
+    try {
+      setPolicy(await api.put<Policy>(policyPath, { unmatchedWithdrawalsOnHardLock: value }));
+      setNotice('未消込出金の扱いを保存しました。');
+    } catch (e) { setPolicyError(apiMessage(e)); }
+    finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    let active = true;
+    setData(null); setError(''); setPending(null);
     void api.get<ClosingPeriodsResponse>(`/api/closing/periods?year=${year}`)
       .then((r) => { if (active) setData(r); })
       .catch((e: unknown) => { if (active) setError(apiMessage(e)); });
@@ -104,7 +129,8 @@ export function ClosingPanel({ year, onChanged }: { year: number; onChanged?: ()
     setBusy(true); setFormError('');
     try {
       const res = await api.post<{ warnings?: string[] }>(path, body);
-      const warn = res.warnings?.includes('period_has_staged_work') ? ' ステージ中の消込が残っています。' : '';
+      const warn = (res.warnings?.includes('period_has_staged_work') ? ' ステージ中の消込が残っています。' : '')
+        + (res.warnings?.includes('period_has_unmatched_withdrawals') ? ' 未消込の出金が残っています。' : '');
       setNotice(`${periodLabel(period.key)}を${ACTION_LABELS[action]}しました。${warn}`);
       setPending(null); setRevision((n) => n + 1); onChanged?.();
     } catch (e) { setFormError(apiMessage(e)); }
@@ -115,11 +141,18 @@ export function ClosingPanel({ year, onChanged }: { year: number; onChanged?: ()
     <h2>{year}年分の締め</h2>
     <p className="muted">仮締めは理由を残せば書込みできます。確定締めは解除するまで書込みできません。消込と仕訳の差分を片付けてから締めてください。</p>
     {error && <p className="error" role="alert">{error}</p>}
+    <label className="field field-stack">未消込の出金がある場合の確定締め（月次・年次共通）
+      <select value={policy?.unmatchedWithdrawalsOnHardLock ?? ''} disabled={busy || !policy || !!pending}
+        onChange={e => void savePolicy(e.target.value)}>
+        {!policy && <option value="">{policyError ? '取得できませんでした' : '読み込み中…'}</option>}
+        <option value="warn">警告を表示して締める</option><option value="block">確定締めを禁止する</option>
+      </select></label>
+    {policyError && <p role="alert" className="error">{policyError} <button className="btn sm" disabled={busy} onClick={() => setRevision(n => n + 1)}>再読込</button></p>}
     {notice && <p className="saved" role="status">{notice}</p>}
     {!data && !error && <p role="status">読み込み中…</p>}
     {data && <div className="table-wrap">
       <table className="data-table closing-table"><caption className="sr-only">{year}年分の締め状況</caption>
-        <thead><tr><th>期間</th><th>状態</th><th className="num">未消込の入金</th><th className="num">承認待ち</th><th>操作</th></tr></thead>
+        <thead><tr><th>期間</th><th>状態</th><th className="num">未消込の入金</th><th className="num">未消込の出金</th><th className="num">承認待ち</th><th>操作</th></tr></thead>
         <tbody>
           <PeriodRow p={data.year} yearStatus={data.year.status} today={today} busy={busy} start={(a) => start(data.year, a)} />
           {data.months.map((m) => <PeriodRow key={m.key} p={m} yearStatus={data.year.status} today={today} busy={busy}

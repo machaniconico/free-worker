@@ -1,3 +1,4 @@
+import { ERROR_CODE_MAP } from './format.js';
 /**
  * Wave 11 Web UI の型・表示ラベル・純粋ロジック。
  * 形は crates/core/src/services/{bank_reconciliation,classification_rules,period_guard,export_batches}.rs の応答に合わせる。
@@ -26,8 +27,12 @@ export interface BankAccount {
   accountType: 'ordinary' | 'checking' | 'savings' | 'other';
   accountLast4: string | null; archived: boolean; csvProfile: CsvProfile;
 }
-export interface RuleSuggestion {
-  ruleId: number; action: 'customer' | 'exclude'; customerId: number | null; excludeReason: ExcludeReason | null;
+interface OutboundRule {
+  vendorId?: number | null; expenseCategory?: string | null; invoiceStatus?: string | null;
+  taxRateBps?: number | null; withdrawalKind?: 'owner_draw' | 'tax_remittance' | 'transfer' | null;
+}
+export interface RuleSuggestion extends OutboundRule {
+  ruleId: number; action: RuleAction; customerId: number | null; excludeReason: ExcludeReason | null;
 }
 export interface BankTransaction {
   id: number; bankAccountId: number; bookedOn: IsoDate; direction: 'in' | 'out'; amount: Yen;
@@ -78,8 +83,8 @@ export interface StageSuggestedResponse {
   staged: Reconciliation[]; skipped: { transactionId: number; code: string }[];
 }
 
-export type RuleAction = 'customer' | 'exclude';
-export interface ClassificationRule {
+export type RuleAction = 'customer' | 'exclude' | 'expense_proposal' | 'withdrawal_kind';
+export interface ClassificationRule extends OutboundRule {
   id: number; name: string; priority: number; enabled: boolean; bankAccountId: number | null;
   direction: 'in' | 'out' | 'any'; matchType: 'contains' | 'prefix' | 'exact'; pattern: string;
   amountMin: number | null; amountMax: number | null; action: RuleAction;
@@ -92,7 +97,7 @@ export interface ClosingPeriod {
   key: string; kind: 'year' | 'month'; status: PeriodStatus; effectiveStatus: PeriodStatus;
   closedAt: string | null; reopenedAt: string | null; reopenReason: string | null;
   reopenTrigger: 'manual' | 'override' | null;
-  counts: { stagedReconciliations: number; unmatchedDeposits: number };
+  counts: { stagedReconciliations: number; unmatchedDeposits: number; unmatchedWithdrawals?: number };
 }
 export interface ClosingPeriodsResponse { year: ClosingPeriod; months: ClosingPeriod[] }
 
@@ -190,10 +195,10 @@ export const API_ERROR_LABELS: Record<string, string> = {
 
 // ───────── エラーの読み取り ─────────
 export interface ErrorBody {
-  error?: string; message?: string; overrideRequired?: boolean;
+  error?: string; message?: string; lineNo?: number; overrideRequired?: boolean;
   periods?: { kind: 'month' | 'year'; key: string; status: PeriodStatus }[];
   errors?: { rowNo: number; field: string; code: string }[];
-  failures?: { code?: string | null; error?: string | null; id?: number; message?: string;
+  failures?: { lineNo?: number; code?: string | null; error?: string | null; id?: number; message?: string;
     periods?: ErrorBody['periods']; overrideRequired?: boolean }[];
 }
 export function errorBody(err: unknown): ErrorBody {
@@ -205,15 +210,18 @@ export function errorBody(err: unknown): ErrorBody {
 export function apiMessage(err: unknown): string {
   const body = errorBody(err);
   const code = body.error;
-  const base = (code && API_ERROR_LABELS[code]) || body.message
+  const base = (code && (API_ERROR_LABELS[code] ?? ERROR_CODE_MAP[code])) || body.message
     || (err instanceof Error ? err.message : String(err));
+  if (body.lineNo) return `明細${body.lineNo}行目　${base}`;
   if (code === 'bank_csv_has_errors' && body.errors?.length) {
     const rows = body.errors.slice(0, 5).map((e) => `${e.rowNo}行目(${e.field})`).join('、');
     return `${base} ${rows}${body.errors.length > 5 ? ` ほか${body.errors.length - 5}件` : ''}`;
   }
   const failure = body.failures?.[0];
   if (failure) {
-    const detail = (failure.code && API_ERROR_LABELS[failure.code]) || failure.message || failure.code || '';
+    const detail = (failure.code && (ERROR_CODE_MAP[failure.code] ?? API_ERROR_LABELS[failure.code])) || failure.message || failure.code || '';
+    if (failure.lineNo) return `${base} 明細${failure.lineNo}行目　${detail}`;
+    if (code === 'payout_confirm_failed') return base + detail;
     return detail ? `${base} (消込#${failure.id ?? '?'}: ${detail})` : base;
   }
   return base;
@@ -449,7 +457,7 @@ export function accountToForm(a: BankAccount | null): AccountForm {
   };
 }
 
-export interface RuleForm {
+export interface RuleForm extends OutboundRule {
   name: string; pattern: string; matchType: string; direction: string; priority: string;
   action: RuleAction; customerId: string; excludeReason: string; bankAccountId: string;
   amountMin: string; amountMax: string; enabled: boolean;
@@ -471,6 +479,11 @@ export function buildRuleBody(f: RuleForm): { ok: true; body: object } | { ok: f
   }
   const [min = null, max = null] = bounds.map((value) => value ? Number(value) : null);
   if (min !== null && max !== null && min > max) return { ok: false, message: '金額の下限が上限を超えています。' };
+  if ((f.action === 'expense_proposal' || f.action === 'withdrawal_kind') && f.direction !== 'out') {
+    return { ok: false, message: '対象は出金を選んでください。' };
+  }
+  if (f.action === 'expense_proposal' && !f.expenseCategory?.trim()) return { ok: false, message: '経費科目を入力してください。' };
+  if (f.action === 'withdrawal_kind' && !f.withdrawalKind) return { ok: false, message: '出金区分を選んでください。' };
   if (f.action === 'customer' && !f.customerId) return { ok: false, message: '提案する顧客を選んでください。' };
   if (f.action === 'exclude' && !f.excludeReason) return { ok: false, message: '除外の理由を選んでください。' };
   return {
@@ -479,6 +492,9 @@ export function buildRuleBody(f: RuleForm): { ok: true; body: object } | { ok: f
       name: f.name.trim(), pattern: f.pattern.trim(), matchType: f.matchType, direction: f.direction, priority,
       enabled: f.enabled, bankAccountId: f.bankAccountId ? Number(f.bankAccountId) : null,
       amountMin: min, amountMax: max, action: f.action,
+      ...(f.action === 'expense_proposal' && { vendorId: f.vendorId ?? null, expenseCategory: f.expenseCategory?.trim(),
+        invoiceStatus: f.invoiceStatus ?? null, taxRateBps: f.taxRateBps ?? null }),
+      ...(f.action === 'withdrawal_kind' && { withdrawalKind: f.withdrawalKind }),
       customerId: f.action === 'customer' ? Number(f.customerId) : null,
       excludeReason: f.action === 'exclude' ? f.excludeReason : null,
     },
@@ -486,6 +502,8 @@ export function buildRuleBody(f: RuleForm): { ok: true; body: object } | { ok: f
 }
 export function ruleToForm(r: ClassificationRule | null, pattern = ''): RuleForm {
   return {
+    vendorId: r?.vendorId, expenseCategory: r?.expenseCategory, invoiceStatus: r?.invoiceStatus,
+    taxRateBps: r?.taxRateBps, withdrawalKind: r?.withdrawalKind,
     name: r?.name ?? '', pattern: r?.pattern ?? pattern, matchType: r?.matchType ?? 'contains',
     direction: r?.direction ?? 'in', priority: String(r?.priority ?? 100), action: r?.action ?? 'customer',
     customerId: r?.customerId ? String(r.customerId) : '', excludeReason: r?.excludeReason ?? '',
@@ -498,6 +516,8 @@ export function ruleToForm(r: ClassificationRule | null, pattern = ''): RuleForm
 /** ルール提案の説明文。提案は表示のみで、明細・消込は一切書き換えない。 */
 export function describeSuggestion(s: RuleSuggestion | null, customers: Customer[]): string {
   if (!s) return '';
+  if (s.action === 'expense_proposal') return `経費提案　${s.expenseCategory}${s.vendorId ? '　支払先 #' + s.vendorId : ''}`;
+  if (s.action === 'withdrawal_kind') return s.withdrawalKind === 'transfer' ? '口座間振替' : s.withdrawalKind === 'owner_draw' ? '事業主貸' : '納税・源泉納付';
   if (s.action === 'customer') {
     const name = customers.find((c) => c.id === s.customerId)?.displayName;
     return `顧客「${name ?? `#${s.customerId}`}」の入金かもしれません`;
