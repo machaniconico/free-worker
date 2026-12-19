@@ -5,6 +5,8 @@
  * どちらのモードでも外部ネットワークへは出ない。
  */
 
+import type { ExportFormat } from './lib/wave11.js';
+
 export interface ApiError {
   error: string;
   [k: string]: unknown;
@@ -136,6 +138,38 @@ export interface RestoreOutcome {
   integrityCheck: 'ok';
   migrations: number;
   restoredAt: string;
+}
+
+export interface AccountantPackRequest {
+  year: number;
+  format: ExportFormat;
+  expectedDigest: string;
+  includeEncryptedEvidence: boolean;
+  passphrase?: string;
+}
+
+export type AccountantPackResult = { cancelled: true } | {
+  cancelled: false;
+  dirName: string;
+  manifestSha256: string;
+  fileCount: number;
+  isProvisionalDraft: boolean;
+  packDigest: string;
+};
+
+export async function generateAccountantPack(request: AccountantPackRequest): Promise<AccountantPackResult> {
+  if (!isTauriDesktop()) throw new Error('パックの書き出しはデスクトップ版専用です。');
+  const { year, format, expectedDigest, includeEncryptedEvidence, passphrase } = request;
+  try {
+    return await invokeTauri<AccountantPackResult>('generate_accountant_pack', {
+      request: { year, format, expectedDigest, includeEncryptedEvidence,
+        ...(includeEncryptedEvidence ? { passphrase } : {}) },
+    });
+  } catch (err) {
+    // Tauri rejects with ApiResponse on command failure.
+    const body = (err as Partial<TauriApiResponse> | null)?.body;
+    throw Object.assign(new Error('パックを書き出せませんでした。'), { data: body });
+  }
 }
 
 export const api = {

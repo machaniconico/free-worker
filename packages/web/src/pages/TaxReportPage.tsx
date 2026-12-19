@@ -1,3 +1,4 @@
+import { AccountantPackPanel } from './AccountantPackPanel.js';
 import { useQuestion } from '../components/ConfirmDialog.js';
 import { TaxFilingSheetPanel, TaxWarnings, type Provisional } from './TaxFilingSheetPanel.js';
 import { missingTarget } from '../lib/agenda.js';
@@ -44,7 +45,8 @@ export function TaxReportPage() {
   const requestedYear = parseYearInput(searchParams.get('year') ?? '');
   const year = requestedYear ?? currentYear();
   const requestedTab = searchParams.get('tab');
-  const tab = isTauriDesktop() && (requestedTab === 'reserve' || requestedTab === 'invoice' ||
+  const tab = requestedTab === 'accountant-pack' ? requestedTab :
+    isTauriDesktop() && (requestedTab === 'reserve' || requestedTab === 'invoice' ||
     requestedTab === 'payroll' || requestedTab === 'filing-sheet') ? requestedTab : 'annual';
   function setTab(next: string) {
     const params = new URLSearchParams(searchParams);
@@ -104,10 +106,10 @@ export function TaxReportPage() {
     <div>
       <h1>確定申告</h1>
       {(searchParams.has('missing') || (searchParams.has('year') && !requestedYear)) && <p role="status">{missingTarget}</p>}
-      {isTauriDesktop() && (
-        <div role="tablist" aria-label="確定申告" className="u-d-flex u-gap-8 u-wrap">
-          <button type="button" id="tax-tab-annual" role="tab" aria-controls="tax-panel-annual" aria-selected={tab === 'annual'}
-            className={tab === 'annual' ? 'btn primary' : 'btn'} onClick={() => setTab('annual')}>年間集計</button>
+      <div role="tablist" aria-label="確定申告" className="u-d-flex u-gap-8 u-wrap">
+        <button type="button" id="tax-tab-annual" role="tab" aria-controls="tax-panel-annual" aria-selected={tab === 'annual'}
+          className={tab === 'annual' ? 'btn primary' : 'btn'} onClick={() => setTab('annual')}>年間集計</button>
+        {isTauriDesktop() && <>
           <button type="button" id="tax-tab-filing-sheet" role="tab" aria-controls="tax-panel-filing-sheet" aria-selected={tab === 'filing-sheet'}
             className={tab === 'filing-sheet' ? 'btn primary' : 'btn'} onClick={() => setTab('filing-sheet')}>申告準備</button>
           <button type="button" id="tax-tab-reserve" role="tab" aria-controls="tax-panel-reserve" aria-selected={tab === 'reserve'}
@@ -120,9 +122,11 @@ export function TaxReportPage() {
               {optionalFlags.sideJobEnabled && optionalFlags.payrollEnabled ? '副業・専従者給与' :
                 optionalFlags.sideJobEnabled ? '副業・給与所得' : '専従者・給与支払'}
             </button>}
-
-        </div>
-      )}
+        </>}
+        <button type="button" id="tax-tab-accountant-pack" role="tab" aria-controls="tax-panel-accountant-pack"
+          aria-selected={tab === 'accountant-pack'} className={tab === 'accountant-pack' ? 'btn primary' : 'btn'}
+          onClick={() => setTab('accountant-pack')}>税理士渡しパック</button>
+      </div>
 
       <div className="tax-toolbar">
         <label className="field">
@@ -168,11 +172,12 @@ export function TaxReportPage() {
         )}
       </div>
 
+      {tab === 'accountant-pack' && <AccountantPackPanel key={year} year={year} />}
       {tab === 'filing-sheet' && <TaxFilingSheetPanel key={year} year={year} />}
       {tab === 'reserve' && <TaxReservePanel key={year} year={year} payrollEnabled={optionalFlags?.payrollEnabled ?? false} sideJobEnabled={optionalFlags?.sideJobEnabled ?? false} />}
       {tab === 'payroll' && optionalFlags && <SidejobPayrollPanel key={year} year={year} flags={optionalFlags} />}
       {tab === 'invoice' && <InvoiceComparisonPanel key={year} year={year} />}
-      {tab === 'annual' && <div id="tax-panel-annual" role="tabpanel" aria-labelledby={isTauriDesktop() ? 'tax-tab-annual' : undefined}>
+      {tab === 'annual' && <div id="tax-panel-annual" role="tabpanel" aria-labelledby="tax-tab-annual">
         <p className="lead">年間の売上・経費・粗利を集計します。</p>
       {error && <p className="error u-mt-12">{error}</p>}
       {loading && <p className="u-color-muted u-mt-12">読み込み中…</p>}

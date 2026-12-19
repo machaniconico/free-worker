@@ -113,6 +113,14 @@ export function orderStatusBadgeClass(status?: string | null): string {
 }
 
 const ERROR_CODE_MAP: Record<string, string> = {
+  pack_preview_stale: '帳簿が更新されました。再プレビューして内容を確認してください。',
+  pack_output_exists: '同名のフォルダがあります。別の保存先を選んでください。',
+  pack_output_invalid: 'この保存先は使えません。証憑の管理領域外にあるフォルダを選んでください。',
+  pack_passphrase_required: '証憑の暗号化には8文字以上のパスフレーズを入力してください。',
+  pack_passphrase_unexpected: '証憑を同梱しない場合はパスフレーズを指定できません。',
+  pack_evidence_integrity_failed: '証憑原本の整合性を確認できません。原本の欠落や変更を確認してください。',
+  pack_confidentiality_check_failed: '機密保護の検査に失敗しました。帳簿データと重複しない別のパスフレーズを指定してください。',
+  pack_generation_failed: 'パックを書き出せませんでした。もう一度お試しください。',
   not_found: '対象のデータが見つかりません。画面を再読み込みしてください。',
   invalid_id: '指定されたIDが正しくありません。',
   invalid_payload: '入力内容に誤りがあります。必須項目や数値を確認してください。',
@@ -128,7 +136,7 @@ const ERROR_CODE_MAP: Record<string, string> = {
 export function toJapaneseError(err: unknown): string {
   if (err && typeof err === 'object') {
     const data = (err as { data?: { message?: unknown; error?: unknown } }).data;
-    if (typeof data?.message === 'string' && data.message.trim()) {
+    if (typeof data?.message === 'string' && data.message.trim() && data.message !== data.error) {
       return data.message;
     }
     if (typeof data?.error === 'string' && data.error in ERROR_CODE_MAP) {
