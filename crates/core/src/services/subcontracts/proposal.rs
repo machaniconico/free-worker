@@ -34,6 +34,8 @@ fn candidates(c: &Connection, o: &Subcontract, paid: &str) -> CoreResult<Vec<Can
         (SELECT MAX(batch_id) FROM import_row_links WHERE expense_id=e.id AND row_status='imported')
         FROM expenses e WHERE e.amount_tax_included IN (?1,?2)
         AND e.spent_at >= date(?3,'-3 days') AND e.spent_at < date(?3,'+4 days')
+        AND NOT EXISTS (SELECT 1 FROM withdrawal_allocations WHERE expense_id=e.id AND active=1)
+        AND NOT EXISTS (SELECT 1 FROM platform_payout_batches WHERE fee_expense_id=e.id AND status='confirmed')
         AND NOT EXISTS (SELECT 1 FROM subcontractor_orders WHERE expense_id=e.id)",
     )?;
     let mut rows = stmt.query(params![o.gross_amount, o.net_payable, paid])?;
@@ -82,6 +84,26 @@ struct Proposal {
     draft: Value,
 }
 
+fn preview_digest(
+    o: &Subcontract,
+    paid: &str,
+    list: &[Candidate],
+    removed: Option<i64>,
+) -> CoreResult<String> {
+    let mut ids: Vec<_> = list.iter().map(|x| x.expense_id).chain(removed).collect();
+    ids.sort_unstable();
+    canonical_sha256(&json!([
+        o.id,
+        o.updated_at,
+        paid,
+        o.gross_amount,
+        o.net_payable,
+        o.tax_amount,
+        o.vendor_id,
+        ids
+    ]))
+}
+
 fn build(c: &Connection, id: i64) -> CoreResult<Proposal> {
     let o = get_order(c, id)?.ok_or_else(|| CoreError::not_found("外注発注がありません"))?;
     let paid = o
@@ -95,18 +117,7 @@ fn build(c: &Connection, id: i64) -> CoreResult<Proposal> {
     let invoice =
         get_vendor(c, o.vendor_id)?.and_then(|v| nullable_text(v.invoice_reg_no.as_deref()));
     let list = candidates(c, &o, paid)?;
-    let mut ids: Vec<_> = list.iter().map(|x| x.expense_id).collect();
-    ids.sort_unstable();
-    let digest = canonical_sha256(&json!([
-        id,
-        o.updated_at,
-        paid,
-        o.gross_amount,
-        o.net_payable,
-        o.tax_amount,
-        o.vendor_id,
-        ids
-    ]))?;
+    let digest = preview_digest(&o, paid, &list, None)?;
     let draft = json!({
         "spentAt": paid, "vendor": o.vendor_name, "category": "外注費",
         "amountTaxIncluded": o.gross_amount, "taxAmount": o.tax_amount,
@@ -197,6 +208,12 @@ pub(crate) fn confirm(
         draft,
     } = build(&tx, id)?;
     if current != *digest {
+        // An allocation can remove the selected expense from a previously valid preview.
+        if let Resolution::LinkExisting { expense_id, .. } = &req {
+            if preview_digest(&o, &paid, &list, Some(*expense_id))? == *digest {
+                ensure_expense_unlinked(&tx, *expense_id)?;
+            }
+        }
         return Err(conflict("preview_stale"));
     }
     let mut warnings = vec![];

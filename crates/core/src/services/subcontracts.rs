@@ -685,7 +685,9 @@ pub fn get_order(conn: &Connection, id: i64) -> CoreResult<Option<Subcontract>> 
 fn ensure_expense_unlinked(conn: &Connection, expense: i64) -> CoreResult<()> {
     let linked: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM subcontractor_orders WHERE expense_id=?1)
+             OR EXISTS(SELECT 1 FROM withdrawal_allocations WHERE expense_id=?1 AND active=1)
              OR EXISTS(SELECT 1 FROM fixed_assets WHERE expense_id=?1)
+             OR EXISTS(SELECT 1 FROM platform_payout_batches WHERE fee_expense_id=?1 AND status='confirmed')
              OR EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id=?1)
              OR EXISTS(SELECT 1 FROM payroll_payments WHERE expense_id=?1)",
         [expense],
@@ -729,9 +731,54 @@ pub fn save_order(
     actor: &str,
 ) -> CoreResult<Subcontract> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = save_order_in_tx(&tx, id, p, actor, false)?;
+    tx.commit()?;
+    Ok(saved)
+}
+
+fn check_reconciled(c: &Connection, id: i64) -> CoreResult<()> {
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM withdrawal_allocations WHERE subcontract_order_id=?1
+        AND active=1 AND applied=1)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(super::records::conflict("subcontract_payment_reconciled"));
+    }
+    Ok(())
+}
+
+pub(crate) fn reconcile_order(
+    c: &Connection,
+    id: i64,
+    patch: serde_json::Value,
+    actor: &str,
+) -> CoreResult<()> {
+    save_order_in_tx(c, Some(id), super::records::input(patch)?, actor, true)?;
+    Ok(())
+}
+
+fn save_order_in_tx(
+    tx: &Connection,
+    id: Option<i64>,
+    p: SubcontractPatch,
+    actor: &str,
+    reconciling: bool,
+) -> CoreResult<Subcontract> {
     let old = id
-        .map(|id| get_order(&tx, id)?.ok_or_else(|| CoreError::not_found("外注発注がありません")))
+        .map(|id| get_order(tx, id)?.ok_or_else(|| CoreError::not_found("外注発注がありません")))
         .transpose()?;
+    if !reconciling {
+        if let Some(o) = &old {
+            if p.status.as_ref().is_some_and(|s| *s != o.status)
+                || p.paid_on.as_ref().is_some_and(|v| *v != o.paid_on)
+                || p.gross_amount.is_some_and(|v| v != o.gross_amount)
+                || p.withholding_tax.is_some_and(|v| v != o.withholding_tax)
+            {
+                check_reconciled(tx, o.id)?;
+            }
+        }
+    }
     let mut o = old
         .clone()
         .unwrap_or_else(|| Subcontract {
@@ -741,12 +788,12 @@ pub fn save_order(
         .apply(p)?;
     if old.as_ref().and_then(|x| x.expense_id) != o.expense_id {
         if let Some(expense) = o.expense_id {
-            ensure_expense_unlinked(&tx, expense)?;
+            ensure_expense_unlinked(tx, expense)?;
         }
         o.expense_link_origin = o.expense_id.map(|_| "manual".into());
     }
-    guard_order(&tx, actor, id, old.as_ref(), Some(&o))?;
-    let vendor = get_vendor(&tx, o.vendor_id)?
+    guard_order(tx, actor, id, old.as_ref(), Some(&o))?;
+    let vendor = get_vendor(tx, o.vendor_id)?
         .ok_or_else(|| CoreError::validation("外注先を選択してください"))?;
     let same_vendor = old.as_ref().filter(|old| old.vendor_id == vendor.id);
     if !vendor.is_active && same_vendor.is_none() {
@@ -813,9 +860,9 @@ pub fn save_order(
     ];
     let saved_id = match &old {
         Some(old) => {
-            backup_deleted_row(&tx, actor, ORDERS, old.id, old)?;
+            backup_deleted_row(tx, actor, ORDERS, old.id, old)?;
             write_audit(
-                &tx,
+                tx,
                 actor,
                 "update",
                 ORDERS,
@@ -848,10 +895,10 @@ pub fn save_order(
         }
     };
     let saved =
-        get_order(&tx, saved_id)?.ok_or_else(|| CoreError::not_found("外注発注がありません"))?;
+        get_order(tx, saved_id)?.ok_or_else(|| CoreError::not_found("外注発注がありません"))?;
     if old.is_none() {
         write_audit::<(), _>(
-            &tx,
+            tx,
             actor,
             "create",
             ORDERS,
@@ -860,7 +907,6 @@ pub fn save_order(
             Some(&saved),
         )?;
     }
-    tx.commit()?;
     Ok(saved)
 }
 
@@ -869,6 +915,7 @@ pub fn delete_order(conn: &mut Connection, id: i64, actor: &str) -> CoreResult<b
     let Some(old) = get_order(&tx, id)? else {
         return Ok(false);
     };
+    check_reconciled(&tx, id)?;
     let has_documents: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM issued_documents WHERE subcontractor_order_id=?1)",
         [id],

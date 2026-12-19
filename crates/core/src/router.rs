@@ -204,6 +204,10 @@ pub fn dispatch(
     };
 
     match (method.as_str(), &segments[1..]) {
+        (m @ ("GET" | "PUT"), ["settings", "reconciliation-policy"]) =>
+            wrap(period_guard::reconciliation_policy(conn, (m == "PUT").then_some(body_val), ACTOR)),
+        (m, ["platform-payouts", rest @ ..]) =>
+            crate::services::platform_payouts::route(conn, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
         ("GET", ["settings", "closing-policy"]) => wrap(period_guard::policy(conn)),
         ("PUT", ["settings", "closing-policy"]) => wrap(period_guard::set_policy(conn, body_val, ACTOR)),
         ("GET", ["metrics", "monthly-trend"]) => wrap(metrics::report(conn, &query, false)),

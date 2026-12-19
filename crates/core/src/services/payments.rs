@@ -226,6 +226,16 @@ pub(crate) fn delete_payment_in_tx(tx: &Connection, payment_id: i64, actor: &str
     super::period_guard::dates(tx, actor, PAYMENT_ENTITY, Some(payment_id), &[&before.paid_on])?;
     let order = get_payment_order(tx, before.order_id)?
         .ok_or_else(|| CoreError::not_found(format!("order not found: {}", before.order_id)))?;
+    // A payout can refund the same sale. Its caller validates the complete
+    // history and restores display flags after removing both sides.
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM platform_payout_lines l
+        JOIN platform_payout_batches b ON b.id=l.batch_id
+        JOIN reconciliations r ON r.payout_batch_id=b.id
+        WHERE l.payment_id=?1 AND b.status='confirmed' AND r.status='voided')",
+        [payment_id], |r|r.get::<_,bool>(0))? {
+        delete_payment_row(tx, &before, actor)?;
+        return Ok(true);
+    }
     receivables::baseline(tx, &receivables::current(tx, before.order_id)?, actor)?;
     delete_payment_row(tx, &before, actor)?;
     receivables::validate_history(tx, before.order_id)?;

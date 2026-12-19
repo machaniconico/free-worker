@@ -2333,12 +2333,12 @@ fn periods_list_reports_effective_status_and_counts() {
     }
     assert_eq!(
         months[9]["counts"],
-        json!({"stagedReconciliations": 1, "unmatchedDeposits": 1}),
+        json!({"stagedReconciliations": 1, "unmatchedDeposits": 1, "unmatchedWithdrawals": 1}),
         "{y2026}"
     );
     assert_eq!(
         months[10]["counts"],
-        json!({"stagedReconciliations": 0, "unmatchedDeposits": 1}),
+        json!({"stagedReconciliations": 0, "unmatchedDeposits": 1, "unmatchedWithdrawals": 0}),
         "{y2026}"
     );
 }

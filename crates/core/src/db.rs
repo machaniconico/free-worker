@@ -93,6 +93,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("0021_attachment_inbox.sql", include_str!("../migrations/0021_attachment_inbox.sql")),
     ("0022_wave13_workflows.sql", include_str!("../migrations/0022_wave13_workflows.sql")),
+    ("0023_outbound_reconciliation_and_payouts.sql", include_str!("../migrations/0023_outbound_reconciliation_and_payouts.sql")),
 ];
 
 pub const MIGRATION_COUNT: i64 = MIGRATIONS.len() as i64;

@@ -116,6 +116,10 @@ pub(crate) fn assert_writable(c: &Connection, actor: &str, t: Touch<'_>) -> Core
         let key = p["key"].as_str().unwrap();
         reopen(c, key, "override", reason.as_deref().unwrap(), None)?;
         write_audit(
+            c, actor, "reopen", "period_closure", Some(format!("{}:{key}", kind(key)?)),
+            Some(&p), Some(&json!({"status":"reopened","trigger":"override","reason":reason})),
+        )?;
+        write_audit(
             c,
             actor,
             "override",
@@ -197,17 +201,18 @@ pub(super) fn period_with_samples(c: &Connection, key: &str) -> CoreResult<(Valu
         "key":key,"kind":kind(key)?,"status":"open","closedAt":null,
         "reopenedAt":null,"reopenReason":null,"reopenTrigger":null
     }));
-    let (staged, ids): (i64, String) = c.query_row(
+    let (staged, withdrawals, ids): (i64, i64, String) = c.query_row(
         "SELECT count(*) FILTER(WHERE r.status='staged'),
+         count(*) FILTER(WHERE r.id IS NULL AND b.direction='out' AND b.excluded_at IS NULL),
          json_group_array(b.id ORDER BY b.id) FILTER(WHERE r.id IS NULL AND b.direction='in' AND b.excluded_at IS NULL)
          FROM bank_transactions b LEFT JOIN reconciliations r
          ON r.bank_transaction_id=b.id AND r.status IN ('staged','confirmed')
          WHERE b.booked_on>=?1 AND b.booked_on<?2",
         params![key, format!("{key}~")],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let deposits: Vec<i64> = serde_json::from_str(&ids)?;
-    v["counts"] = json!({"stagedReconciliations":staged,"unmatchedDeposits":deposits.len()});
+    v["counts"] = json!({"stagedReconciliations":staged,"unmatchedDeposits":deposits.len(),"unmatchedWithdrawals":withdrawals});
     v["effectiveStatus"] = v["status"].clone();
     if key.len() == 7 {
         let parent: String = c.query_row(
@@ -350,6 +355,12 @@ pub(crate) fn route(
             }
             warnings.push("period_has_staged_work");
         }
+        if old["counts"]["unmatchedWithdrawals"] != 0 {
+            if hard && withdrawal_policy(&tx)? == "block" {
+                return Err(conflict("period_has_unmatched_withdrawals"));
+            }
+            warnings.push("period_has_unmatched_withdrawals");
+        }
         tx.execute(
             "INSERT INTO period_closures(period_kind,period_key,status,closed_at,close_note,filed_on)
             VALUES(?1,?2,?3,CURRENT_TIMESTAMP,?4,?5)
@@ -414,4 +425,51 @@ pub(crate) fn set_policy(c: &mut Connection, body: Value, actor: &str) -> CoreRe
     }
     tx.commit()?;
     Ok(after)
+}
+
+const WITHDRAWALS: &str = "closing.unmatched_withdrawals_hard_policy";
+
+fn withdrawal_policy(c: &Connection) -> CoreResult<String> {
+    Ok(crate::settings::get_setting(c, WITHDRAWALS)?.unwrap_or_else(|| "warn".into()))
+}
+
+pub(crate) fn reconciliation_policy(
+    c: &mut Connection,
+    body: Option<Value>,
+    actor: &str,
+) -> CoreResult<Value> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Policy {
+        unmatched_withdrawals_on_hard_lock: String,
+    }
+
+    let tx = c.transaction_with_behavior(if body.is_some() {
+        TransactionBehavior::Immediate
+    } else {
+        TransactionBehavior::Deferred
+    })?;
+    let before = withdrawal_policy(&tx)?;
+    let mut mode = before.clone();
+    if let Some(body) = body {
+        let req: Policy = input(body).map_err(|_| invalid("invalid_payload"))?;
+        mode = req.unmatched_withdrawals_on_hard_lock;
+        if !matches!(mode.as_str(), "warn" | "block") {
+            return Err(invalid("invalid_payload"));
+        }
+        if before != mode {
+            crate::settings::set_setting(&tx, WITHDRAWALS, &mode)?;
+            write_audit(
+                &tx,
+                actor,
+                "update",
+                "app_setting",
+                Some(WITHDRAWALS.into()),
+                Some(&before),
+                Some(&mode),
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(json!({"unmatchedWithdrawalsOnHardLock":mode}))
 }

@@ -160,6 +160,7 @@ fn purchases(c: &Connection, year: Option<i32>, id: Option<i64>) -> CoreResult<V
     let mut stmt=c.prepare("SELECT e.id,e.spent_at,e.vendor,e.category,e.purpose,e.amount_tax_included,e.business_use_ratio_bps,e.attachment_id,
       EXISTS(SELECT 1 FROM fixed_assets WHERE expense_id=e.id),
       EXISTS(SELECT 1 FROM subcontractor_orders WHERE expense_id=e.id) OR
+      EXISTS(SELECT 1 FROM platform_payout_batches WHERE fee_expense_id=e.id AND status='confirmed') OR
       EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id=e.id) OR
       EXISTS(SELECT 1 FROM payroll_payments WHERE expense_id=e.id)
       FROM expenses e WHERE e.id=?1 OR (e.spent_at>=?2 AND e.spent_at<?3 AND e.amount_tax_included>=?4

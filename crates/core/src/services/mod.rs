@@ -42,11 +42,14 @@ pub mod search;
 pub mod sidejob_payroll;
 pub mod subcontracts;
 pub mod subscription_metrics;
+mod bank_withdrawals;
+pub(crate) mod platform_payouts;
 pub mod tax_report;
 pub mod tax_reserve;
 
 // Closed projections of integer/text columns for the local JSON API.
 mod records {
+    pub const DISCLAIMER: &str = "実務メモです。専門家に確認のうえ、最終判断はご自身で行ってください。";
     use crate::{
         audit::write_audit,
         error::{CoreError, CoreResult},
@@ -145,6 +148,12 @@ mod records {
         let Value::Object(changes) = patch else { return Err(invalid("invalid_payload")); };
         row.extend(changes);
         input(Value::Object(row))
+    }
+
+    pub fn line_error(err: CoreError, line: usize) -> CoreError {
+        let mut response = crate::router::ApiResponse::from_error(err);
+        response.body["lineNo"] = json!(line);
+        CoreError::Details {status:response.status, body:response.body}
     }
 
     pub fn check_note(note: Option<&str>) -> CoreResult<()> {

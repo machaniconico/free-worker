@@ -334,7 +334,9 @@ fn discard_file(c: &Connection, id: i64, req: Discard, actor: &str) -> CoreResul
     let args = params![id, req.source_file_sha256];
     if c.query_row(
         "SELECT EXISTS(SELECT 1 FROM bank_transactions t JOIN reconciliations r ON
-            r.bank_transaction_id=t.id WHERE t.bank_account_id=?1 AND t.source_file_sha256=?2)",
+            r.bank_transaction_id=t.id WHERE t.bank_account_id=?1 AND t.source_file_sha256=?2
+            UNION ALL SELECT 1 FROM bank_transactions t JOIN platform_payout_batches b
+            ON b.bank_transaction_id=t.id WHERE t.bank_account_id=?1 AND t.source_file_sha256=?2)",
         args,
         |r| r.get::<_, bool>(0),
     )? {
@@ -413,7 +415,7 @@ fn transactions(c: &Connection, key: Option<i64>, q: &Query) -> CoreResult<Value
     Ok(json!({"total":total,"items":items}))
 }
 
-fn transaction(c: &Connection, id: i64) -> CoreResult<Value> {
+pub(super) fn transaction(c: &Connection, id: i64) -> CoreResult<Value> {
     transactions(c, Some(id), &Query::new())?["items"]
         .as_array_mut()
         .and_then(Vec::pop)
@@ -480,7 +482,9 @@ pub(super) fn linked(c: &Connection, order: Option<i64>, payment: Option<i64>) -
     Ok(c.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM payment_allocations a JOIN reconciliations r ON
             r.id=a.reconciliation_id
-        WHERE r.status='confirmed' AND (a.order_id=?1 OR a.payment_id=?2))",
+        WHERE r.status='confirmed' AND (a.order_id=?1 OR a.payment_id=?2)
+        UNION ALL SELECT 1 FROM platform_payout_lines l JOIN platform_payout_batches b ON b.id=l.batch_id
+        WHERE b.status='confirmed' AND (l.order_id=?1 OR l.payment_id=?2))",
     )?
     .query_row(params![order, payment], |r| r.get(0))?)
 }
@@ -621,7 +625,7 @@ fn score(t: &Value, group: &[&Receivable], withholding: i64) -> CoreResult<Optio
     }))
 }
 
-fn deposit(t: &Value) -> CoreResult<()> {
+pub(super) fn deposit(t: &Value) -> CoreResult<()> {
     if t["direction"] != "in" {
         return Err(invalid("not_deposit"));
     }
@@ -786,6 +790,10 @@ fn plan(c: &Connection, id: i64, t: &Value, lines: &[Line]) -> CoreResult<Plan> 
 
 fn reconciliation(c: &Connection, id: i64) -> CoreResult<Value> {
     let mut out = one(c, "SELECT * FROM reconciliations WHERE id=?1", id)?;
+    if out["sourceKind"] != "bank_transaction" {
+        return Err(conflict("reconciliation_kind_mismatch"));
+    }
+    out.as_object_mut().unwrap().remove("payoutBatchId");
     out["digest"] = out
         .as_object_mut()
         .unwrap()
@@ -1105,6 +1113,8 @@ pub(crate) fn route(
     })?;
     let c = &tx;
     let out = match (m, path) {
+        (_, ["withdrawals" | "withdrawal-reconciliations", ..]) =>
+            super::bank_withdrawals::route(c, m, path, q, body, actor)?,
         (_, ["rules", rest @ ..]) => rules::route(c, m, rest, body, actor)?,
         ("GET", ["accounts"]) => ApiResponse::ok(accounts(c, None)?),
         ("GET", ["accounts", s]) => ApiResponse::ok(account(c, id(s)?)?),
@@ -1133,11 +1143,15 @@ pub(crate) fn route(
         ("GET", ["transactions", s, "candidates"]) => ApiResponse::ok(candidates(c, id(s)?, number(q, "limit", 10, 50)?)?),
         ("GET", ["reconciliations"]) => ApiResponse::ok(rows(
             c,
-            "SELECT *,stage_digest AS digest FROM reconciliations WHERE ?1 IS NULL OR status=?1 ORDER
+            "SELECT id,source_kind,bank_transaction_id,status,origin,stage_digest,note,staged_at,
+            confirmed_at,discarded_at,voided_at,void_reason,stage_digest AS digest FROM reconciliations
+            WHERE source_kind='bank_transaction' AND (?1 IS NULL OR status=?1) ORDER
             BY id DESC",
             [q.get("status")],
         )?),
-        ("GET", ["reconciliations", s]) => ApiResponse::ok(reconciliation(c, id(s)?)?),
+        ("GET", ["reconciliations", s]) => ApiResponse::ok(reconciliation(c, id(s)?).map_err(|e| match e {
+            CoreError::Conflict { .. } => CoreError::not_found("reconciliation"), other => other
+        })?),
         ("POST", ["reconciliations"]) => ApiResponse::created(stage(c, None, input(body)?, "manual", actor)?),
         ("PUT", ["reconciliations", s]) => ApiResponse::ok(stage(c, Some(id(s)?), input(body)?, "manual", actor)?),
         ("POST", ["reconciliations", "stage-suggested"]) => ApiResponse::ok(suggest(c, input(body)?, actor)?),

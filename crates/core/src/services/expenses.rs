@@ -188,10 +188,23 @@ fn sanitize_for_audit(expense: &Expense) -> CoreResult<serde_json::Value> {
 
 fn fee_link_exists(conn: &Connection, id: i64) -> CoreResult<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id = ?1
+         UNION ALL SELECT 1 FROM platform_payout_batches WHERE fee_expense_id=?1 AND status='confirmed')",
         [id],
         |row| row.get(0),
     )?)
+}
+
+fn guard_withdrawal(conn: &Connection, id: i64) -> CoreResult<()> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM withdrawal_allocations a JOIN reconciliations r
+        ON r.id=a.reconciliation_id WHERE a.expense_id=?1 AND r.status='confirmed')",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(super::records::conflict("expense_reconciled"));
+    }
+    Ok(())
 }
 
 fn linked_fee_error() -> CoreError {
@@ -399,7 +412,8 @@ pub(super) fn linked_periods(conn: &Connection, id: i64, dates: &mut Vec<String>
         dates.push(day?);
     }
     let mut stmt = conn.prepare(
-        "SELECT paid_on FROM payment_records WHERE fee_expense_id = ?1",
+        "SELECT paid_on FROM payment_records WHERE fee_expense_id = ?1
+         UNION ALL SELECT paid_on FROM platform_payout_batches WHERE fee_expense_id=?1 AND status='confirmed'",
     )?;
     for day in stmt.query_map([id], |r| r.get(0))? {
         dates.push(day?);
@@ -468,6 +482,9 @@ pub(crate) fn update_expense_in_tx(
     let amount = input
         .amount_tax_included
         .unwrap_or(before.amount_tax_included);
+    if amount != before.amount_tax_included {
+        guard_withdrawal(conn, id)?;
+    }
     if amount != before.amount_tax_included && fee_link_exists(conn, id)? {
         return Err(linked_fee_error());
     }
@@ -544,6 +561,7 @@ pub fn delete_expense(conn: &mut Connection, id: i64, actor: &str) -> CoreResult
 
 pub(super) fn check_delete(conn: &Connection, actor: &str, before: &Expense) -> CoreResult<()> {
     let id = before.id;
+    guard_withdrawal(conn, id)?;
     if fee_link_exists(conn, id)? {
         return Err(linked_fee_error());
     }

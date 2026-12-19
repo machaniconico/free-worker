@@ -69,7 +69,9 @@ struct Event {
     legacy: bool,
 }
 impl Event {
-    fn cash(&self) -> i64 { self.refund.unwrap_or_default() }
+    fn cash(&self) -> i64 {
+        self.refund.unwrap_or_default()
+    }
     fn state(status: &str) -> Self {
         Self {
             status: status.into(),
@@ -283,6 +285,67 @@ pub(super) fn current(conn: &Connection, id: i64) -> CoreResult<Receivable> {
         .ok_or_else(|| CoreError::not_found(format!("order not found: {id}")))
 }
 
+pub(super) fn payout_refund(
+    c: &Connection,
+    id: i64,
+    day: &str,
+    amount: i64,
+    actor: &str,
+) -> CoreResult<i64> {
+    let r = current(c, id)?;
+    // Refund events replace both balances. The payout check rejects backdated inserts.
+    let invalid = || super::records::conflict("payout_line_refund_invalid");
+    let reduction = r.claim_reduction.checked_add(amount).ok_or_else(invalid)?;
+    let cash = r.cash_refund.checked_add(amount).ok_or_else(invalid)?;
+    let mut event = Event::state(if r.subtotal_tax_included == reduction {
+        "refunded"
+    } else {
+        "partial"
+    });
+    event.reduction = Some(reduction);
+    event.refund = Some(cash);
+    let event_id = append(c, id, "refund", day, event, actor)?
+        .ok_or_else(|| super::records::conflict("payout_state_diverged"))?;
+    validate_history(c, id)?;
+    let flags = "SELECT id,payment_status,refund_status FROM orders WHERE id=?1";
+    let before = super::records::one(c, flags, id)?;
+    sync_status(c, id, actor)?;
+    let after = super::records::one(c, flags, id)?;
+    super::records::audit(c, actor, "order", "update", id, Some(&before), Some(&after))?;
+    Ok(event_id)
+}
+
+pub(super) fn restore_payout_order(
+    c: &Connection,
+    before: &serde_json::Value,
+    actor: &str,
+) -> CoreResult<()> {
+    let id = before["id"]
+        .as_i64()
+        .ok_or_else(|| super::records::conflict("payout_state_diverged"))?;
+    validate_history(c, id).map_err(|_| super::records::conflict("payout_state_diverged"))?;
+    let old = super::records::one(
+        c,
+        "SELECT id,payment_status,refund_status FROM orders WHERE id=?1",
+        id,
+    )?;
+    c.execute(
+        "UPDATE orders SET payment_status=?2,refund_status=?3 WHERE id=?1",
+        params![
+            id,
+            before["paymentStatus"].as_str(),
+            before["refundStatus"].as_str()
+        ],
+    )?;
+    sync_status(c, id, actor)?;
+    let after = super::records::one(
+        c,
+        "SELECT id,payment_status,refund_status FROM orders WHERE id=?1",
+        id,
+    )?;
+    super::records::audit(c, actor, "order", "update", id, Some(&old), Some(&after))
+}
+
 fn append(
     conn: &Connection,
     id: i64,
@@ -290,7 +353,7 @@ fn append(
     date: &str,
     e: Event,
     actor: &str,
-) -> CoreResult<()> {
+) -> CoreResult<Option<i64>> {
     let previous = conn
         .query_row(
             "SELECT * FROM order_receivable_events
@@ -301,7 +364,7 @@ fn append(
         )
         .optional()?;
     if previous.as_ref() == Some(&e) {
-        return Ok(());
+        return Ok(None);
     }
     conn.execute(
         "INSERT INTO order_receivable_events
@@ -309,15 +372,17 @@ fn append(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![id, kind, date, e.status, e.reduction, e.refund, e.legacy],
     )?;
+    let event_id = conn.last_insert_rowid();
     write_audit::<(), _>(
         conn,
         actor,
         "create",
         "order_receivable_event",
-        Some(conn.last_insert_rowid().to_string()),
+        Some(event_id.to_string()),
         None,
         Some(&(id, kind, date, e)),
-    )
+    )?;
+    Ok(Some(event_id))
 }
 
 // baseline と sync_status は内部正規化のためガード対象外。period_guard::assert_writable の判定は呼出元で行う。
@@ -463,7 +528,8 @@ pub(super) fn sync_status(conn: &Connection, id: i64, actor: &str) -> CoreResult
         return Ok(());
     }
     // A discount can settle an invoice without gross receipts reaching its original total.
-    if r.payment_status == "paid" && !r.manual && r.claim_reduction > 0 {
+    // A matching cash refund cancels the reduction and needs no synthetic payment event.
+    if r.payment_status == "paid" && !r.manual && r.claim_reduction > r.cash_refund {
         baseline(conn, &r, actor)?;
     }
     conn.execute(
@@ -606,10 +672,16 @@ pub(super) fn backup_events(conn: &Connection, id: i64, actor: &str) -> CoreResu
 }
 
 // Refund events replace the cumulative balance. Attribute only its change to each day.
-pub(super) fn cash_refund_changes(c: &Connection, from: &str, to: &str) -> CoreResult<Vec<(String,i128)>> {
-    let mut stmt = c.prepare("SELECT order_id,effective_on,status,claim_reduction,cash_refund,legacy
+pub(super) fn cash_refund_changes(
+    c: &Connection,
+    from: &str,
+    to: &str,
+) -> CoreResult<Vec<(String, i128)>> {
+    let mut stmt = c.prepare(
+        "SELECT order_id,effective_on,status,claim_reduction,cash_refund,legacy
         FROM order_receivable_events WHERE kind='refund' AND effective_on<?1
-        ORDER BY order_id,effective_on,id")?;
+        ORDER BY order_id,effective_on,id",
+    )?;
     let mut rows = stmt.query([format!("{to}~")])?;
     let mut changes = Vec::new();
     let mut previous = None;
@@ -617,11 +689,13 @@ pub(super) fn cash_refund_changes(c: &Connection, from: &str, to: &str) -> CoreR
         let id: i64 = row.get(0)?;
         let day: String = row.get(1)?;
         let amount = Event::read(row)?.cash();
-        let old = previous.filter(|(order,_)| *order == id).map_or(0, |(_,n)| n);
+        let old = previous
+            .filter(|(order, _)| *order == id)
+            .map_or(0, |(_, n)| n);
         if day.as_str() >= from && old != amount {
-            changes.push((day,i128::from(amount) - i128::from(old)));
+            changes.push((day, i128::from(amount) - i128::from(old)));
         }
-        previous = Some((id,amount));
+        previous = Some((id, amount));
     }
     Ok(changes)
 }

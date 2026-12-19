@@ -64,13 +64,16 @@ fn invalid_profile() -> CoreError {
     CoreError::validation_coded("invalid_import_profile", "取込プロファイルの設定が不正です")
 }
 
+pub(super) fn valid_source_key(key: &str) -> bool {
+    (1..=32).contains(&key.len())
+        && key.bytes().enumerate().all(|(i, b)| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && matches!(b, b'_' | b'-'))
+        })
+}
+
 impl ImportProfileInput {
     fn validate(&self) -> CoreResult<()> {
-        let key = &self.source_key;
-        let valid_key = (1..=32).contains(&key.len())
-            && key.bytes().enumerate().all(|(i, b)| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && matches!(b, b'_' | b'-'))
-            });
+        let valid_key = valid_source_key(&self.source_key);
         let defaults = self.defaults.as_object().ok_or_else(invalid_profile)?;
         let text = |k: &str| {
             self.defaults[k]
@@ -1300,6 +1303,7 @@ fn references(conn: &Connection, row: &ImportRow, blockers: &mut Vec<Value>) -> 
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM payment_records WHERE fee_expense_id=?1
             AND id IS NOT ?2
+            UNION ALL SELECT 1 FROM platform_payout_batches WHERE fee_expense_id=?1 AND status='confirmed'
             UNION ALL SELECT 1 FROM fixed_assets WHERE expense_id=?1
             UNION ALL SELECT 1 FROM cashflow_schedules WHERE linked_expense_id=?1
             UNION ALL SELECT 1 FROM subcontractor_orders WHERE expense_id=?1

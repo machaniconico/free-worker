@@ -23,6 +23,11 @@ struct Rule {
     action: String,
     customer_id: Option<i64>,
     exclude_reason: Option<String>,
+    vendor_id: Option<i64>,
+    expense_category: Option<String>,
+    invoice_status: Option<String>,
+    tax_rate_bps: Option<i64>,
+    withdrawal_kind: Option<String>,
 }
 
 pub(super) fn valid_reason(v: &str) -> bool {
@@ -69,6 +74,11 @@ pub(super) fn suggest(rules: &[Value], t: &Value) -> Value {
             _ => desc.contains(pattern),
         };
         if hit {
+            if matches!(r["action"].as_str(), Some("expense_proposal" | "withdrawal_kind")) {
+                return json!({"ruleId":r["id"],"action":r["action"],"vendorId":r["vendorId"],
+                    "expenseCategory":r["expenseCategory"],"invoiceStatus":r["invoiceStatus"],
+                    "taxRateBps":r["taxRateBps"],"withdrawalKind":r["withdrawalKind"]});
+            }
             return json!({"ruleId":r["id"],"action":r["action"],"customerId":r["customerId"],"excludeReason":r["excludeReason"]});
         }
     }
@@ -79,7 +89,15 @@ fn save(c: &Connection, actor: &str, key: Option<i64>, body: Value) -> CoreResul
     let err = || invalid("invalid_classification_rule");
     let r: Rule = input(body).map_err(|_| err())?;
     let norm = normalize(&r.pattern);
+    let expense_fields = r.vendor_id.is_some() || r.expense_category.is_some()
+        || r.invoice_status.is_some() || r.tax_rate_bps.is_some();
+    let outbound = r.direction.as_deref() == Some("out") && r.customer_id.is_none() && r.exclude_reason.is_none();
     let valid = match r.action.as_str() {
+        "expense_proposal" => outbound && r.withdrawal_kind.is_none()
+            && r.expense_category.as_ref().is_some_and(|s| !s.trim().is_empty())
+            && (r.vendor_id.is_none() || c.query_row("SELECT EXISTS(SELECT 1 FROM vendors WHERE id=?1 AND is_active=1)", [r.vendor_id], |row| row.get::<_,bool>(0))?),
+        "withdrawal_kind" => outbound && !expense_fields && r.withdrawal_kind.is_some(),
+        _ if expense_fields || r.withdrawal_kind.is_some() => false,
         "customer" => r.customer_id.is_some() && r.exclude_reason.is_none(),
         "exclude" => {
             r.customer_id.is_none() && r.exclude_reason.as_deref().is_some_and(valid_reason)
@@ -92,15 +110,18 @@ fn save(c: &Connection, actor: &str, key: Option<i64>, body: Value) -> CoreResul
     let old = key.map(|i| get(c, i)).transpose()?;
     c.execute(
         "INSERT INTO classification_rules(id,name,priority,enabled,bank_account_id,direction,
-            match_type,pattern,pattern_norm,amount_min,amount_max,action,customer_id,exclude_reason)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+            match_type,pattern,pattern_norm,amount_min,amount_max,action,customer_id,exclude_reason,
+            vendor_id,expense_category,invoice_status,tax_rate_bps,withdrawal_kind)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,priority=excluded.priority,
             enabled=excluded.enabled,bank_account_id=excluded.bank_account_id,
         direction=excluded.direction,match_type=excluded.match_type,
             pattern=excluded.pattern,pattern_norm=excluded.pattern_norm,
         amount_min=excluded.amount_min,amount_max=excluded.amount_max,
             action=excluded.action,customer_id=excluded.customer_id,
-            exclude_reason=excluded.exclude_reason,updated_at=CURRENT_TIMESTAMP",
+            exclude_reason=excluded.exclude_reason,vendor_id=excluded.vendor_id,
+            expense_category=excluded.expense_category,invoice_status=excluded.invoice_status,
+            tax_rate_bps=excluded.tax_rate_bps,withdrawal_kind=excluded.withdrawal_kind,updated_at=CURRENT_TIMESTAMP",
         params![
             key,
             r.name,
@@ -116,6 +137,11 @@ fn save(c: &Connection, actor: &str, key: Option<i64>, body: Value) -> CoreResul
             r.action,
             r.customer_id,
             r.exclude_reason,
+            r.vendor_id,
+            r.expense_category,
+            r.invoice_status,
+            r.tax_rate_bps,
+            r.withdrawal_kind,
         ],
     )
     .map_err(|e| {
