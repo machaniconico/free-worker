@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api.js';
 
 const PASS = 'synthetic-passphrase-2026';
-const req = { filePath: '/synthetic/backup.fwbak', passphrase: PASS, confirmOverwrite: true as const };
+const req = { ticket: 'synthetic-ticket', passphrase: PASS, confirmOverwrite: true as const };
 
 const fetchStub = vi.fn();
 

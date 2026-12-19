@@ -57,7 +57,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const route = path.split('?')[0] ?? path;
   const preview = route === '/api/legal/generate' && !(body as { save?: boolean } | undefined)?.save;
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !preview && !route.startsWith('/api/drafts/') &&
-      !/\/(preview|print|export|download|calculate|simulate|verify|restore-test)(\/|$)/.test(route)) {
+      !/\/(preview|print|export|download|calculate|simulate|verify)(\/|$)/.test(route)) {
     notifyMutation();
   }
   return result;
@@ -128,6 +128,13 @@ async function downloadCsv(path: string, defaultFilename: string): Promise<strin
   return defaultFilename;
 }
 
+export interface RestoreTicket {
+  ticket: string;
+  fileName: string;
+  sizeBytes: number;
+  expiresAtMs: number;
+}
+
 export interface RestoreOutcome {
   restored: true;
   formatVersion: 1 | 2;
@@ -173,11 +180,14 @@ export async function generateAccountantPack(request: AccountantPackRequest): Pr
 }
 
 export const api = {
-  async restoreBackup(request: { filePath: string; passphrase: string; confirmOverwrite: true }): Promise<RestoreOutcome> {
+  pickRestoreFile: () => invokeTauri<RestoreTicket | null>('pick_restore_file'),
+  async restoreBackup(request: { ticket: string; passphrase: string; confirmOverwrite: true }): Promise<RestoreOutcome> {
     if (!isTauriDesktop()) {
       throw Object.assign(new Error('Restore unavailable'), { data: { error: 'restore_unavailable' } });
     }
-    const res = await invokeTauri<TauriApiResponse>('restore_backup', { request });
+    const res = await invokeTauri<TauriApiResponse>('restore_backup', {
+      request: { ticket: request.ticket, passphrase: request.passphrase, confirmOverwrite: request.confirmOverwrite },
+    });
     if (res.status < 200 || res.status >= 300) {
       throw Object.assign(new Error('Restore failed'), { data: res.body });
     }

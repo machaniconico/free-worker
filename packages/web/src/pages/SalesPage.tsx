@@ -2,6 +2,8 @@ import { TaxRateField, fillProduct, type ProductDefaults } from './ProductsPage.
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, isTauriDesktop } from '../api.js';
+import { CreditNotesPanel } from './CreditNotesPanel.js';
+import { validId } from '../lib/agenda.js';
 import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { Drawer, EntryDrawer } from '../components/Drawer.js';
 import { DataTable } from '../components/DataTable.js';
@@ -126,6 +128,17 @@ function orderStatus(o: Pick<Order, 'refundStatus' | 'paymentStatus' | 'status'>
 }
 
 export function SalesPage() {
+  const [params] = useSearchParams();
+  const id = validId(params.get('notes'));
+  if (id && isTauriDesktop()) {
+    const back = new URLSearchParams(params);
+    back.delete('notes');
+    return <CreditNotesPanel key={id} orderId={Number(id)} backTo={'?' + back} />;
+  }
+  return <OrderList />;
+}
+
+function OrderList() {
   const desktop = isTauriDesktop();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -645,6 +658,7 @@ export function SalesPage() {
                 {desktop && <>
                   <Link className="btn sm" to={`/receipt/${o.id}`}>領収書</Link>
                   <Link className="btn sm" to={`/delivery-note/${o.id}`}>納品書</Link>
+                  <Link className="btn sm" to={'?' + new URLSearchParams([...searchParams, ['notes', String(o.id)]])}>返還・訂正</Link>
                 </>}
                 <button className="btn sm danger" onClick={() => action(setDeleteOrderTarget)}>削除</button>
               </div></td>

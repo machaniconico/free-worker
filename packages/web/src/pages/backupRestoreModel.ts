@@ -1,8 +1,11 @@
+import type { RestoreTicket } from '../api.js';
+import { RESTORE_TICKET_MESSAGES } from '../lib/format.js';
+
 export const RESTORE_CONFIRM_PHRASE = '復元';
 export const MIN_PASSPHRASE_CHARS = 8;
 export type RestorePhase = 'idle' | 'running' | 'success' | 'failed' | 'restart_required';
 export interface RestoreForm {
-  filePath: string;
+  selection: RestoreTicket | null;
   passphrase: string;
   confirmText: string;
   acknowledged: boolean;
@@ -10,7 +13,10 @@ export interface RestoreForm {
 export type RestoreField = keyof RestoreForm;
 
 export function validateRestoreForm(f: RestoreForm): { ok: true } | { ok: false; field: RestoreField; message: string } {
-  if (!f.filePath.trim()) return { ok: false, field: 'filePath', message: 'バックアップを選択してください。' };
+  if (!f.selection?.ticket) return { ok: false, field: 'selection', message: 'バックアップを選択してください。' };
+  if (f.selection.expiresAtMs <= Date.now()) {
+    return { ok: false, field: 'selection', message: RESTORE_TICKET_MESSAGES.restore_ticket_expired };
+  }
   if ([...f.passphrase].length < MIN_PASSPHRASE_CHARS) {
     return { ok: false, field: 'passphrase', message: 'パスフレーズを8文字以上で入力してください。' };
   }
@@ -26,14 +32,15 @@ export function canSubmitRestore(f: RestoreForm, phase: RestorePhase, desktop: b
 }
 
 export function buildRestoreRequest(f: RestoreForm) {
-  return { filePath: f.filePath.trim(), passphrase: f.passphrase, confirmOverwrite: true as const };
+  if (!f.selection?.ticket) throw new Error('バックアップを選択してください。');
+  return { ticket: f.selection.ticket, passphrase: f.passphrase, confirmOverwrite: true as const };
 }
 
 export const RESTORE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  invalid_payload: '絶対パスとパスフレーズを確認してください。',
+  ...RESTORE_TICKET_MESSAGES,
+  invalid_payload: 'ファイルを選び直し、パスフレーズを確認してください。',
   restore_confirmation_required: '上書きの確認が必要です。',
   backup_not_found: 'バックアップが見つかりません。ファイルを選び直してください。',
-  invalid_backup: 'バックアップファイルまたはパスフレーズを確認してください。',
   backup_schema_too_new: 'このバックアップの復元には新しいバージョンのアプリが必要です。',
   restore_busy: 'データベースを使用中です。他のアプリを閉じてから再試行してください。',
   restore_leftover_journal: '復元先にSQLiteの補助ファイルが残っています。別のデータフォルダーを使用してください。',
@@ -72,8 +79,8 @@ export function nextPhaseAfterError(v: RestoreErrorView): 'failed' | 'restart_re
   return v.restartRequired ? 'restart_required' : 'failed';
 }
 
-export function clearSecrets(f: RestoreForm): RestoreForm {
-  return { filePath: f.filePath, passphrase: '', confirmText: '', acknowledged: false };
+export function clearSecrets(): RestoreForm {
+  return { selection: null, passphrase: '', confirmText: '', acknowledged: false };
 }
 
 export function backupKindLabel(kind: unknown): string {

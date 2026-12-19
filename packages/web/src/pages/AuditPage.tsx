@@ -12,6 +12,72 @@ interface AuditEntry {
   [k: string]: unknown;
 }
 
+interface Verification {
+  ok: boolean;
+  chainedCount: number;
+  legacyCount: number;
+  headId: number;
+  headHash: string | null;
+  breakCount: number;
+  firstBreak: { kind: string; id: number | null } | null;
+  checkedAt: string;
+  limitations: string[];
+}
+
+const breakLabels: Record<string, string> = {
+  anchor_unsealed: '移行時の記録が未確定です。',
+  legacy_modified: '移行前のログが記録と一致しません。',
+  unchained_row: 'ハッシュがないログがあります。',
+  prev_hash_mismatch: '直前のログとのつながりが一致しません。',
+  entry_hash_mismatch: 'ログの内容とハッシュが一致しません。',
+};
+
+export function VerificationResult({ report }: { report: Verification }) {
+  const { firstBreak } = report;
+  return <div className="u-overflow-wrap-anywhere">
+    <p className={report.ok ? 'u-color-accent-2' : 'error'}>
+      <strong>{report.ok ? '不整合は見つかりませんでした' : `不整合が ${report.breakCount} 件あります`}</strong>
+    </p>
+    {firstBreak && <p>最初の不整合 {firstBreak.id != null && `（ID ${firstBreak.id}）`}
+      {breakLabels[firstBreak.kind] ?? firstBreak.kind}</p>}
+    <p>検証日時　{new Date(report.checkedAt).toLocaleString('ja-JP')}</p>
+    <p>連鎖の検証 {report.chainedCount} 件 ／ 移行前のログ（レガシー）{report.legacyCount} 件</p>
+    <p>末尾 ID　{report.headId}<br />末尾ハッシュ　<code>{report.headHash ?? 'なし'}</code></p>
+    {report.limitations.map(limit => <p key={limit} className="muted">
+      {limit === 'tail_truncation_requires_expected_head'
+        ? 'この検証だけでは末尾の削除を検知できません。照合用に末尾 ID とハッシュを別の場所に控えてください。'
+        : limit}
+    </p>)}
+  </div>;
+}
+
+function AuditVerification() {
+  const [report, setReport] = useState<Verification | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function verify() {
+    setBusy(true);
+    setFailed(false);
+    setReport(null);
+    try {
+      setReport(await api.get<Verification>('/api/audit/verify'));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="card">
+    <h2>監査ログのハッシュ連鎖</h2>
+    <p>絞り込みにかかわらず、すべてのログを検証します。</p>
+    <button className="btn" disabled={busy} onClick={() => void verify()}>
+      {busy ? '検証中…' : '改ざん検証を実行'}
+    </button>
+    {failed && <p role="alert" className="error">検証できませんでした。もう一度実行してください。</p>}
+    <div role="status" aria-busy={busy}>{report && <VerificationResult report={report} />}</div>
+  </section>;
+}
+
 export function AuditPage() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [entityType, setEntityType] = useState('');
@@ -43,6 +109,7 @@ export function AuditPage() {
       <h1>監査ログ</h1>
       <p className="lead">システム操作の履歴を確認します。フィルタで絞り込みができます。</p>
 
+      <AuditVerification />
       <div className="u-d-flex u-gap-12 u-align-items-center u-mt-16 u-wrap">
         <div className="field u-margin-0">
           <span>エンティティ種別</span>

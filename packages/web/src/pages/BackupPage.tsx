@@ -1,6 +1,7 @@
 import { missingTarget, useAgendaRow, useAgendaFocus } from '../lib/agenda.js';
 import { Link, useLocation } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
+import { ConfirmDialog } from '../components/ConfirmDialog.js';
 import { api, invokeTauri, isTauriDesktop, type RestoreOutcome } from '../api.js';
 import {
   backupKindLabel, buildRestoreRequest, canSubmitRestore, clearSecrets, describeRestoreError,
@@ -41,7 +42,9 @@ export function BackupPage() {
   const desktop = isTauriDesktop();
   const [pending, setPending] = useState(false);
   const [phase, setPhase] = useState<RestorePhase>('idle');
-  const [form, setForm] = useState<RestoreForm>({ filePath: '', passphrase: '', acknowledged: false, confirmText: '' });
+  const [form, setForm] = useState<RestoreForm>(clearSecrets);
+  const [confirming, setConfirming] = useState(false);
+  const picker = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<RestoreErrorView | null>(null);
   const [outcome, setOutcome] = useState<RestoreOutcome | null>(null);
   const blocked = phase === 'running' || phase === 'restart_required';
@@ -55,6 +58,39 @@ export function BackupPage() {
     el.showModal();
     return () => el.close();
   }, [blocked]);
+
+  useEffect(() => {
+    if (!form.selection || phase === 'running') return;
+    const timer = setTimeout(() => {
+      setConfirming(false);
+      setForm(clearSecrets());
+      setFailure(describeRestoreError({ data: { error: 'restore_ticket_expired' } }));
+      setPhase('failed');
+    }, Math.max(0, form.selection.expiresAtMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [form.selection, phase]);
+
+  useEffect(() => {
+    if (phase === 'failed' && !pending) picker.current?.focus();
+  }, [phase, pending]);
+
+  const pick = async () => {
+    setPending(true);
+    try {
+      const selection = await api.pickRestoreFile();
+      if (selection) {
+        setForm({ ...clearSecrets(), selection });
+        setFailure(null);
+        setPhase('idle');
+      }
+    } catch {
+      setForm(clearSecrets());
+      setFailure(describeRestoreError({ data: { error: 'restore_file_invalid' } }));
+      setPhase('failed');
+    } finally {
+      setPending(false);
+    }
+  };
 
   const load = () => {
     setLoading(true);
@@ -106,7 +142,8 @@ export function BackupPage() {
   };
 
   const restore = async () => {
-    if (!ready) return;
+    setConfirming(false);
+    if (!ready || !validateRestoreForm(form).ok) return;
     setPhase('running');
     setFailure(null);
     setRestoreResult(null);
@@ -250,37 +287,40 @@ export function BackupPage() {
                 <li>先に復元テストでファイルとパスフレーズを確認することをおすすめします。</li>
               </ul>
               {!outcome && <>
-                <label className="field" htmlFor="restore-path">バックアップファイル</label>
-                <div className="u-d-flex u-gap-8">
-                  <input id="restore-path" className="input u-flex-1 u-min-width-0" data-testid="restore-file-path"
-                    placeholder="ファイルの絶対パス" value={form.filePath}
-                    onChange={e => setForm({ ...clearSecrets(form), filePath: e.target.value })} />
-                  <button type="button" className="btn" onClick={() => {
-                    void invokeTauri<string | null>('pick_backup_file')
-                      .then(path => { if (path) setForm(f => ({ ...clearSecrets(f), filePath: path })); })
-                      .catch(() => setError('ファイルを選択できませんでした。'));
-                  }}>選択…</button>
-                </div>
-                <label className="field">
-                  <span>パスフレーズ（8文字以上）</span>
-                  <input data-testid="restore-passphrase" type="password" autoComplete="off" value={form.passphrase}
-                    onChange={e => setForm({ ...form, passphrase: e.target.value })} />
-                </label>
-                <label>
-                  <input data-testid="restore-ack" type="checkbox" checked={form.acknowledged}
-                    onChange={e => setForm({ ...form, acknowledged: e.target.checked })} />
-                  注意事項を読み、現在のデータを上書きすることに同意します
-                </label>
-                <label className="field">
-                  <span>確認のため「{RESTORE_CONFIRM_PHRASE}」と入力してください</span>
-                  <input data-testid="restore-confirm-text" autoComplete="off" value={form.confirmText}
-                    onChange={e => setForm({ ...form, confirmText: e.target.value })} />
-                </label>
-                {!validation.ok && form.confirmText && <p role="status">{validation.message}</p>}
-                <button className="btn danger-solid" data-testid="restore-submit" disabled={!ready}
-                  onClick={() => void restore()}>現在のデータを上書きして復元</button>
+                {phase === 'failed' && failureNotice}
+                <button ref={picker} type="button" className="btn" onClick={() => void pick()}>
+                  {form.selection || failure ? 'バックアップを選び直す' : 'バックアップを選択'}
+                </button>
+                <p className="u-overflow-wrap-anywhere" data-testid="restore-file-path" role="status">
+                  {form.selection
+                    ? <>{form.selection.fileName}（{form.selection.sizeBytes.toLocaleString('ja-JP')} バイト）　
+                        有効期限 {new Date(form.selection.expiresAtMs).toLocaleString('ja-JP')}</>
+                    : '選択は1回限り有効です。復元に失敗した場合は選び直してください。'}
+                </p>
+                <fieldset disabled={!form.selection} className="u-border-0 u-padding-0 u-margin-0 u-min-width-0">
+                  <label className="field field-stack u-mb-12">
+                    <span>パスフレーズ（8文字以上）</span>
+                    <input data-testid="restore-passphrase" type="password" autoComplete="off" value={form.passphrase}
+                      onChange={e => setForm({ ...form, passphrase: e.target.value })} />
+                  </label>
+                  <label>
+                    <input data-testid="restore-ack" type="checkbox" checked={form.acknowledged}
+                      onChange={e => setForm({ ...form, acknowledged: e.target.checked })} />
+                    注意事項を読み、現在のデータを上書きすることに同意します
+                  </label>
+                  <label className="field field-stack u-mt-12 u-mb-12">
+                    <span>確認のため「{RESTORE_CONFIRM_PHRASE}」と入力してください</span>
+                    <input data-testid="restore-confirm-text" autoComplete="off" value={form.confirmText}
+                      onChange={e => setForm({ ...form, confirmText: e.target.value })} />
+                  </label>
+                  {!validation.ok && form.confirmText && <p role="status">{validation.message}</p>}
+                  <button className="btn danger-solid" data-testid="restore-submit" disabled={!ready}
+                    onClick={() => setConfirming(true)}>現在のデータを上書きして復元</button>
+                </fieldset>
+                <ConfirmDialog open={confirming} danger title="上書き復元の確認"
+                  message={`「${form.selection?.fileName}」の内容で現在のデータを上書きしますか？`}
+                  confirmLabel="上書きして復元" onCancel={() => setConfirming(false)} onConfirm={() => void restore()} />
               </>}
-              {phase === 'failed' && failureNotice}
               {outcome && (
                 <div role="status" className="u-overflow-wrap-anywhere">
                   <p>復元が完了しました。主要テーブルの合計 {Object.values(outcome.rowCounts).reduce((a, b) => a + b, 0)}件

@@ -2,13 +2,14 @@ import { useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { api, onMutation } from '../api.js';
 import { todayStr, toJapaneseError } from './format.js';
+import { restoreDrillLink } from './agendaLinks.js';
 import { parseYearInput } from './yearOptions.js';
 
 export interface AgendaAlert {
   kind: string;
   severity: 'overdue' | 'due_soon' | 'info';
   title: string;
-  dueDate?: string;
+  dueDate?: string | null;
   ref?: Record<string, unknown>;
 }
 export interface Agenda { today: string; alerts: AgendaAlert[] }
@@ -101,7 +102,7 @@ export function alertTargetLink({ kind, ref, dueDate }: AgendaAlert): string | n
     case 'law_transition':
       return link('/checklist', due && typeof r.key === 'string' && r.key
         ? { tab: 'calendar', year: due.slice(0, 4), key: r.key, dueDate: due } : undefined);
-    default: return null;
+    default: return restoreDrillLink(kind);
   }
 }
 

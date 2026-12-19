@@ -112,7 +112,32 @@ export function orderStatusBadgeClass(status?: string | null): string {
   }
 }
 
+export const RESTORE_TICKET_MESSAGES = {
+  restore_requires_dedicated_command: '本復元はデスクトップ版のバックアップ管理から実行してください。',
+  restore_file_invalid: 'バックアップを開けません。拡張子が .fwbak のファイルを選び直してください。',
+  restore_ticket_invalid: 'この選択は無効です。バックアップを選び直してください。',
+  restore_ticket_expired: '選択の有効期限が切れました。バックアップを選び直してください。',
+  restore_file_changed: '選択後にファイルが変更されました。内容を確認し、バックアップを選び直してください。',
+  invalid_backup: 'ファイルとパスフレーズを確認し、バックアップを選び直してください。',
+};
+
 export const ERROR_CODE_MAP: Record<string, string> = {
+  ...RESTORE_TICKET_MESSAGES,
+  db_already_open: 'このデータフォルダーは使用中です。先に起動したアプリを終了してください。',
+  corrected_invoice_no_change: '元文書と現在の内容に差がありません。訂正する項目を確認してください。',
+  corrected_invoice_original_invalid: '発行済みの領収書、納品書、返還文書を選んでください。',
+  corrected_invoice_source_missing: '訂正に必要な元の受注や返金記録が見つかりません。',
+  reason_required: '訂正理由を1〜200文字で入力してください。',
+  credit_note_already_issued: 'この返金の文書は発行済みです。発行履歴から開いてください。',
+  credit_note_original_invalid: '同じ注文の発行済み領収書か納品書を選んでください。',
+  credit_note_legacy_refund: '旧形式の返金には金額の記録がないため発行できません。',
+  credit_note_prior_refund_unknown: '直前の返金額が不明なため発行できません。',
+  credit_note_no_return_amount: '返還額が正の金額になっていません。',
+  credit_note_allocation_required: '標準税率と軽減税率の返還額をそれぞれ入力してください。',
+  credit_note_allocation_invalid: '税率別の返還額と合計額を確認してください。',
+  future_issue_date: '発行日は本日までの日付を指定してください。',
+  invalid_issue_date: '対象日以降の発行日を指定してください。',
+  print_document_not_issuable: '訂正後の書類の発行条件を確認してください。',
   not_withdrawal: '出金明細を選んでください。',
   not_deposit: '入金明細を選んでください。',
   bank_transaction_excluded: '除外を解除してから消込してください。',

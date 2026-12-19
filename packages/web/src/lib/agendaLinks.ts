@@ -1,6 +1,10 @@
 import type { AgendaAlert } from './agenda.js';
 import { isSelectableYear } from './yearOptions.js';
 
+export function restoreDrillLink(kind: string) {
+  return kind === 'restore_drill_due' || kind === 'restore_drill' ? '/backup' : null;
+}
+
 const statuses = {
   todo: '未対応', blocked: '前提未完了', scheduled: '予定あり', done: '完了', not_applicable: '対象外',
 };

@@ -37,7 +37,7 @@ const SERVER_CODES = [
 const RESTART_CODES = ['restore_rollback_failed', 'restore_reconnect_failed'];
 
 const valid: RestoreForm = {
-  filePath: '/synthetic/backup.fwbak',
+  selection: { ticket: 'synthetic-ticket', fileName: 'backup.fwbak', sizeBytes: 123, expiresAtMs: Date.now() + 600000 },
   passphrase: PASS,
   confirmText: '復元',
   acknowledged: true,
@@ -61,9 +61,9 @@ describe('backupRestoreModel', () => {
   });
 
   it('validate: 検証順', () => {
-    const form: RestoreForm = { filePath: '   ', passphrase: 'short', confirmText: '', acknowledged: false };
-    expect(fieldOf(form)).toBe('filePath');
-    form.filePath = valid.filePath;
+    const form: RestoreForm = { selection: null, passphrase: 'short', confirmText: '', acknowledged: false };
+    expect(fieldOf(form)).toBe('selection');
+    form.selection = valid.selection;
     expect(fieldOf(form)).toBe('passphrase');
     form.passphrase = PASS;
     expect(fieldOf(form)).toBe('acknowledged');
@@ -99,9 +99,9 @@ describe('backupRestoreModel', () => {
   });
 
   it('buildRestoreRequest', () => {
-    const request = buildRestoreRequest({ ...valid, filePath: ' /a/b.fwbak ', passphrase: '  p a s s 1  ' });
+    const request = buildRestoreRequest({ ...valid, passphrase: '  p a s s 1  ' });
     expect(request).toStrictEqual({
-      filePath: '/a/b.fwbak',
+      ticket: 'synthetic-ticket',
       passphrase: '  p a s s 1  ',
       confirmOverwrite: true,
     });
@@ -157,14 +157,12 @@ describe('backupRestoreModel', () => {
   });
 
   it('clearSecrets', () => {
-    const form: RestoreForm = { ...valid };
-    expect(clearSecrets(form)).toEqual({
-      filePath: valid.filePath,
+    expect(clearSecrets()).toEqual({
+      selection: null,
       passphrase: '',
       confirmText: '',
       acknowledged: false,
     });
-    expect(form).toEqual(valid);
   });
 
   it('backupKindLabel', () => {
