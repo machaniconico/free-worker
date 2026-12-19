@@ -9,8 +9,9 @@ use free_worker_core::services::attachment_inbox::{import_files, DropTokenStore,
 use free_worker_core::services::pending_deletions::commit_due;
 use free_worker_core::util::dates::today_iso;
 
-use free_worker_core::db::bootstrap;
-use free_worker_core::router::{dispatch, ApiResponse, RouterContext};
+use free_worker_core::db::{acquire_data_dir_lock, bootstrap, DataDirLock};
+use free_worker_core::services::backup::{restore_with_ticket, RestoreTicket, RestoreTicketStore};
+use free_worker_core::router::{dispatch_ipc, ApiResponse, RouterContext};
 use free_worker_core::rules::loader::{import_pack_file, PackMeta};
 use free_worker_core::seed::seed_checklist;
 use free_worker_core::services::agenda::{today_agenda, TodayAgendaOptions};
@@ -23,26 +24,46 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
 pub struct AppState {
+    _instance: DataDirLock,
+    restore_tickets: RestoreTicketStore,
     drops: DropTokenStore,
     conn: Arc<Mutex<Connection>>,
     ctx: RouterContext,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RestoreRequest {
-    file_path: String,
-    passphrase: String,
-    confirm_overwrite: bool,
+#[tauri::command]
+async fn pick_restore_file(app: tauri::AppHandle) -> Result<Option<RestoreTicket>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("free-worker Backup", &["fwbak"])
+        .blocking_pick_file();
+    let Some(file) = picked else { return Ok(None) };
+    let path = file
+        .into_path()
+        .map_err(|_| "restore_file_invalid".to_string())?;
+    app.state::<AppState>()
+        .restore_tickets
+        .issue(&path, now_ms())
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn restore_backup(app: tauri::AppHandle, request: RestoreRequest) -> Result<ApiResponse, String> {
+async fn restore_backup(app: tauri::AppHandle, request: Value) -> Result<ApiResponse, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let mut conn = state.conn.lock().map_err(|_| "database lock poisoned".to_string())?;
-        let body = serde_json::to_value(request).ok();
-        Ok(dispatch(&mut conn, &state.ctx, "POST", "/api/backup/restore", body))
+        let mut conn = state
+            .conn
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        Ok(restore_with_ticket(
+            &mut conn,
+            &state.ctx,
+            &state.restore_tickets,
+            Some(request),
+            now_ms(),
+        ))
     })
     .await
     .map_err(|_| "restore task failed".to_string())?
@@ -59,7 +80,7 @@ fn api_request(
         .conn
         .lock()
         .map_err(|_| "database lock poisoned".to_string())?;
-    Ok(dispatch(&mut conn, &state.ctx, &method, &path, body))
+    Ok(dispatch_ipc(&mut conn, &state.ctx, &method, &path, body))
 }
 
 #[tauri::command]
@@ -412,6 +433,25 @@ pub fn run() {
         .setup(|app| {
             let data_dir = resolve_data_dir(app);
             fs::create_dir_all(&data_dir)?;
+            let instance = match acquire_data_dir_lock(&data_dir) {
+                Ok(lock) => lock,
+                Err(error) => {
+                    let message = match error {
+                        free_worker_core::error::CoreError::Conflict { message, .. } => message,
+                        other => other.to_string(),
+                    };
+                    // setup runs on the UI thread. Let the native dialog finish before exiting.
+                    let handle = app.handle().clone();
+                    for window in app.webview_windows().values() {
+                        let _ = window.hide();
+                    }
+                    app.dialog()
+                        .message(message)
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             let db_file = data_dir.join("free-worker.sqlite");
             let mut conn = bootstrap(&db_file, true)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
@@ -441,6 +481,8 @@ pub fn run() {
             });
             app.manage(AppState {
                 conn,
+                _instance: instance,
+                restore_tickets: RestoreTicketStore::default(),
                 drops: DropTokenStore::new(),
                 ctx,
             });
@@ -455,6 +497,7 @@ pub fn run() {
             generate_accountant_pack,
             export_pdf_print,
             pick_backup_file,
+            pick_restore_file,
             import_rule_pack_file,
             import_attachment_file,
             attachment_inbox_pick,

@@ -1170,15 +1170,15 @@ impl Env {
 #[test]
 fn w16_migration_0023_registered_as_23rd_with_new_tables_and_columns() {
     let mut env = Env::new();
-    assert_eq!(MIGRATION_COUNT, 23);
+    assert_eq!(MIGRATION_COUNT, 24);
     let total: i64 = env.scalar("SELECT COUNT(*) FROM schema_migrations", []);
-    assert_eq!(total, 23);
+    assert_eq!(total, 24);
     let last: String = env.scalar(
         "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1",
         [],
     );
-    assert!(last.starts_with("0023"), "{last}");
-    assert_eq!(env.get("/api/health")["migrations"], 23);
+    assert!(last.starts_with("0024"), "{last}");
+    assert_eq!(env.get("/api/health")["migrations"], 24);
 
     for table in [
         "withdrawal_allocations",
@@ -1241,7 +1241,7 @@ fn w16_migration_0023_registered_as_23rd_with_new_tables_and_columns() {
     let n: i64 = again
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .expect("count");
-    assert_eq!(n, 23);
+    assert_eq!(n, 24);
 }
 
 #[test]

@@ -115,18 +115,26 @@ pub fn build_invoice_view(conn: &Connection, order_id: i64) -> CoreResult<Option
     };
 
     let items = list_invoice_items(conn, id)?;
+    let total_tax_included = super::apportionment::yen_total(
+        items
+            .iter()
+            .map(|i| i128::from(i.subtotal_tax_included))
+            .sum(),
+    )?;
     let breakdown = vec![
         build_breakdown(TAX_RATE_STANDARD_PERCENT, &items),
         build_breakdown(TAX_RATE_REDUCED_PERCENT, &items),
     ];
-    let total_tax_included: i64 = items.iter().map(|i| i.subtotal_tax_included).sum();
     let (issuer_name, issuer_reg) = match profile {
         Some((n, r)) => (Some(n), r),
         None => (None, None),
     };
 
     Ok(Some(InvoiceView {
-        qualified: issuer_reg.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
+        qualified: issuer_reg
+            .as_deref()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false),
         issuer: InvoiceIssuer {
             name: issuer_name,
             invoice_registration_number: issuer_reg,
@@ -144,26 +152,33 @@ pub fn build_invoice_view(conn: &Connection, order_id: i64) -> CoreResult<Option
 }
 
 fn list_invoice_items(conn: &Connection, order_id: i64) -> CoreResult<Vec<InvoiceViewItem>> {
-    let tax_col = get_product_tax_rate_column(conn)?;
-    let tax_select = match tax_col {
-        Some(col) => format!("CAST(p.{col} AS TEXT)"),
-        None => "NULL".to_string(),
-    };
-    let sql = format!(
-        "SELECT oi.id, oi.product_id, p.title AS product_title, oi.quantity,
-                oi.unit_price_tax_included, {tax_select} AS product_tax_rate
-         FROM order_items oi
-         JOIN products p ON p.id = oi.product_id
-         WHERE oi.order_id = ?1
-         ORDER BY oi.id ASC"
-    );
-    let mut stmt = conn.prepare(&sql)?;
+    // Prefer the rate frozen on the sale. Some older product catalogs have
+    // a percentage column instead, so resolve its index without building SQL.
+    let mut stmt = conn.prepare(
+        "SELECT oi.id, oi.product_id, p.title, oi.quantity, oi.unit_price_tax_included,
+                oi.tax_rate_bps, p.*
+         FROM order_items oi JOIN products p ON p.id = oi.product_id
+         WHERE oi.order_id = ?1 ORDER BY oi.id",
+    )?;
+    let legacy = TAX_RATE_COLUMNS
+        .iter()
+        .find_map(|name| stmt.column_index(name).ok());
     let rows = stmt.query_map([order_id], |r| {
         let qty: i64 = r.get(3)?;
         let unit_price: i64 = r.get(4)?;
-        let raw_rate: Option<String> = r.get(5)?;
-        let tax_rate = match raw_rate.as_deref() {
-            Some("8") | Some("8.0") | Some("0.08") => TAX_RATE_REDUCED_PERCENT,
+        let tax_rate = match r.get::<_, Option<i64>>(5)? {
+            Some(800) => TAX_RATE_REDUCED_PERCENT,
+            Some(0) => 0,
+            None if legacy.is_some_and(|i| {
+                matches!(
+                    r.get_ref(i),
+                    Ok(rusqlite::types::ValueRef::Integer(8)
+                        | rusqlite::types::ValueRef::Text(b"8" | b"8.0" | b"0.08"))
+                )
+            }) =>
+            {
+                TAX_RATE_REDUCED_PERCENT
+            }
             _ => TAX_RATE_STANDARD_PERCENT,
         };
         Ok(InvoiceViewItem {
@@ -172,7 +187,9 @@ fn list_invoice_items(conn: &Connection, order_id: i64) -> CoreResult<Vec<Invoic
             product_title: r.get(2)?,
             quantity: qty,
             unit_price_tax_included: unit_price,
-            subtotal_tax_included: unit_price * qty,
+            subtotal_tax_included: unit_price
+                .checked_mul(qty)
+                .ok_or(rusqlite::Error::IntegralValueOutOfRange(4, unit_price))?,
             tax_rate,
         })
     })?;
@@ -181,19 +198,6 @@ fn list_invoice_items(conn: &Connection, order_id: i64) -> CoreResult<Vec<Invoic
         out.push(r?);
     }
     Ok(out)
-}
-
-fn get_product_tax_rate_column(conn: &Connection) -> CoreResult<Option<&'static str>> {
-    let mut stmt = conn.prepare("PRAGMA table_info(products)")?;
-    let cols: Vec<String> = stmt
-        .query_map([], |r| r.get::<_, String>(1))?
-        .collect::<Result<_, _>>()?;
-    for candidate in TAX_RATE_COLUMNS {
-        if cols.iter().any(|c| c == candidate) {
-            return Ok(Some(*candidate));
-        }
-    }
-    Ok(None)
 }
 
 fn build_breakdown(tax_rate: i64, items: &[InvoiceViewItem]) -> InvoiceTaxRateBreakdown {

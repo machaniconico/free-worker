@@ -94,6 +94,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0021_attachment_inbox.sql", include_str!("../migrations/0021_attachment_inbox.sql")),
     ("0022_wave13_workflows.sql", include_str!("../migrations/0022_wave13_workflows.sql")),
     ("0023_outbound_reconciliation_and_payouts.sql", include_str!("../migrations/0023_outbound_reconciliation_and_payouts.sql")),
+    ("0024_audit_chain_and_credit_notes.sql", include_str!("../migrations/0024_audit_chain_and_credit_notes.sql")),
 ];
 
 pub const MIGRATION_COUNT: i64 = MIGRATIONS.len() as i64;
@@ -173,6 +174,7 @@ pub fn migrate(conn: &mut Connection) -> CoreResult<MigrationResult> {
         last_applied = Some(index + 1);
     }
 
+    crate::audit::seal_anchor(conn)?;
     let version = match last_applied {
         Some(version) => version,
         None => conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| row.get(0))?,
@@ -203,4 +205,87 @@ pub fn bootstrap_in_memory(seed: bool) -> CoreResult<Connection> {
         seed_bundled_packs(&mut conn)?;
     }
     Ok(conn)
+}
+
+#[derive(Debug)]
+pub struct DataDirLock {
+    _file: fs::File,
+}
+
+pub fn acquire_data_dir_lock(data_dir: &Path) -> CoreResult<DataDirLock> {
+    use crate::error::CoreError;
+    fs::create_dir_all(data_dir)?;
+    let path = data_dir.join(".free-worker-instance.lock");
+    let file = open_lock_file(&path)?;
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => CoreError::conflict(
+            "db_already_open",
+            "このデータフォルダは別の free-worker が使用中です。先に起動しているアプリを終了してから、もう一度開いてください。",
+        ),
+        fs::TryLockError::Error(e) => e.into(),
+    })?;
+    Ok(DataDirLock { _file: file })
+}
+
+pub(crate) fn open_lock_file(path: &Path) -> CoreResult<fs::File> {
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err(crate::error::CoreError::validation(
+            "ロックには通常ファイルが必要です。",
+        ));
+    }
+    Ok(fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?)
+}
+
+pub fn bootstrap_locked(
+    data_dir: &Path,
+    db_file: &Path,
+    seed: bool,
+) -> CoreResult<(DataDirLock, Connection)> {
+    let lock = acquire_data_dir_lock(data_dir)?;
+    Ok((lock, bootstrap(db_file, seed)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_0024_keeps_snapshot_sequence_and_foreign_keys() -> CoreResult<()> {
+        let mut db = open_in_memory()?;
+        db.execute_batch("CREATE TABLE schema_migrations(name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")?;
+        for &(name, sql) in MIGRATIONS.iter().take(23) {
+            db.execute_batch(sql)?;
+            db.execute("INSERT INTO schema_migrations(name) VALUES(?1)", [name])?;
+        }
+        db.execute_batch(
+            "INSERT INTO document_sequences(doc_type,calendar_year,last_no) VALUES('receipt',2026,7);
+             INSERT INTO issued_documents(id,doc_type,doc_no,issued_on,counterparty_name,amount_tax_included,snapshot_json)
+             VALUES(42,'receipt','R-2026-000007','2026-01-01','合成顧客',110,'{  \"value\" : 1 }');",
+        )?;
+        assert_eq!(
+            migrate(&mut db)?.applied,
+            ["0024_audit_chain_and_credit_notes.sql"]
+        );
+        let row: (String, i64) = db.query_row(
+            "SELECT d.snapshot_json,s.last_no FROM issued_documents d JOIN document_sequences s
+             ON s.doc_type=d.doc_type AND s.calendar_year=2026
+             WHERE d.id=42 AND d.doc_no='R-2026-000007' AND d.original_document_id IS NULL
+             AND d.original_doc_no IS NULL AND d.refund_event_id IS NULL",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(row, ("{  \"value\" : 1 }".into(), 7));
+        let insert = "INSERT INTO issued_documents(doc_type,doc_no,issued_on,counterparty_name,
+            amount_tax_included,snapshot_json,original_document_id,original_doc_no)
+            VALUES('credit_note','CN-2026-000001','2026-02-01','合成顧客',55,'{}',?1,'R-2026-000007')";
+        assert!(db.execute(insert, [None::<i64>]).is_err());
+        assert!(db.execute(insert, [999]).is_err());
+        db.execute(insert, [42])?;
+        assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
+        Ok(())
+    }
 }

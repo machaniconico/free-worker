@@ -863,7 +863,7 @@ fn table_exists(c: &Connection, name: &str) -> bool {
 
 #[test]
 fn w13_migration_count_22_and_backfills_manual_origin() {
-    assert_eq!(MIGRATION_COUNT, 23);
+    assert_eq!(MIGRATION_COUNT, 24);
     let e = env();
     let v = mk_vendor(&e, "山田デザイン");
     let (linked, _) = mk_order(&e, v);

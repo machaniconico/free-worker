@@ -172,3 +172,9 @@ pub fn parse_yen_cell(raw: &str, allow_backslash_yen: bool) -> Result<i64, YenPa
     }
     i64::try_from(if negative { -value } else { value }).map_err(|_| OutOfRange)
 }
+
+/// National portion of returned consideration, rounded once per period and rate.
+pub fn national_return_tax(standard: i64, reduced: i64) -> i64 {
+    div_round(i128::from(standard) * 78, 1100, RoundMode::Floor)
+        + div_round(i128::from(reduced) * 624, 10800, RoundMode::Floor)
+}

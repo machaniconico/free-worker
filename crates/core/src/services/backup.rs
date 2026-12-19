@@ -1272,29 +1272,50 @@ pub(super) mod v2 {
         }
 
         fn open(file: &Path, passphrase: &str) -> CoreResult<Self> {
+            Self::open_checked(file, passphrase, None)
+        }
+
+        fn open_checked(file: &Path, passphrase: &str, expected: Option<&str>) -> CoreResult<Self> {
             assert_usable_passphrase(passphrase)?;
-            let path = local_file(file)?;
-            let mut input = File::open(&path)?;
+            let source_error = |e: CoreError| if expected.is_some() { changed() } else { e };
+            let path = local_file(file).map_err(source_error)?;
+            let mut input = File::open(&path).map_err(|e| source_error(e.into()))?;
             let mut magic = [0u8; 8];
-            input.read_exact(&mut magic)?;
+            if let Err(e) = input.read_exact(&mut magic) {
+                if expected.is_some_and(|h| fingerprint(&path).ok().is_none_or(|f| f.sha256 != h)) {
+                    return Err(changed());
+                }
+                return Err(e.into());
+            }
             let directory = private_tempdir()?;
             let database = directory.path().join(DATABASE_ENTRY);
             // Hash the exact bytes authenticated by GCM, including the original header.
             use std::io::Seek;
             input.rewind()?;
             let mut reader = HashReader::new(input);
-            let manifest = match &magic {
-                MAGIC => {
-                    let mut bytes = Vec::new();
-                    reader.read_to_end(&mut bytes)?;
-                    let parsed = parse_backup_file(&bytes)?;
-                    drop(bytes);
-                    write_private_file(&database, &decrypt_backup(&parsed, passphrase)?)?;
-                    None
+            let decoded = (|| -> CoreResult<Option<Manifest>> {
+                match &magic {
+                    MAGIC => {
+                        let mut bytes = Vec::new();
+                        reader.read_to_end(&mut bytes)?;
+                        let parsed = parse_backup_file(&bytes)?;
+                        drop(bytes);
+                        write_private_file(&database, &decrypt_backup(&parsed, passphrase)?)?;
+                        Ok(None)
+                    }
+                    MAGIC_V2 => unpack(&mut reader, passphrase, directory.path()).map(Some),
+                    _ => Err(invalid("unsupported backup format")),
                 }
-                MAGIC_V2 => Some(unpack(&mut reader, passphrase, directory.path())?),
-                _ => return Err(invalid("unsupported backup format")),
-            };
+            })();
+            // Even on decoder failure, compare the actual stream, not a reopened path.
+            if expected.is_some() && decoded.is_err() {
+                io::copy(&mut reader, &mut io::sink()).map_err(|_| changed())?;
+            }
+            let sha256 = reader.finish().sha256;
+            if expected.is_some_and(|hash| hash != sha256) {
+                return Err(changed());
+            }
+            let manifest = decoded?;
             let mut conn = Connection::open(&database)?;
             conn.pragma_update(None, "trusted_schema", "OFF")?;
             validate_database(&conn)?;
@@ -1310,7 +1331,7 @@ pub(super) mod v2 {
             let migrations = check_schema(&conn, &reference)?;
             validate_database(&conn)?;
             Ok(Self {
-                sha256: reader.finish().sha256,
+                sha256,
                 migrations,
                 directory,
                 manifest,
@@ -1452,7 +1473,7 @@ pub(super) mod v2 {
         recorded
     }
 
-    fn record_history(
+    fn insert_history(
         conn: &Connection,
         entry: &BackupHistoryEntry,
     ) -> CoreResult<BackupHistoryEntry> {
@@ -1477,7 +1498,12 @@ pub(super) mod v2 {
                 &count.to_string(),
             )?;
         }
-        let recorded = get_backup_history(conn, id)?;
+        get_backup_history(conn, id)
+    }
+
+    fn record_history(conn: &Connection, entry: &BackupHistoryEntry) -> CoreResult<BackupHistoryEntry> {
+        let recorded = insert_history(conn, entry)?;
+        let id = recorded.id;
         write_audit::<(), _>(
             conn,
             "local_user",
@@ -1593,14 +1619,7 @@ pub(super) mod v2 {
     fn restore_lock(data_dir: &Path) -> CoreResult<File> {
         let lock_path = data_dir.join(".free-worker-restore.lock");
         check_local(&lock_path)?;
-        if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
-            return Err(invalid("restore lock path must be a regular file"));
-        }
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lock_path)?;
+        let lock = crate::db::open_lock_file(&lock_path)?;
         lock.try_lock().map_err(|error| {
             CoreError::conflict(
                 "restore_busy",
@@ -1614,7 +1633,7 @@ pub(super) mod v2 {
         staged: &StagedBackup,
         active: Option<&Connection>,
         pre_restore: Option<&BackupHistoryEntry>,
-        file: &Path,
+        file: Option<&Path>,
     ) -> CoreResult<Option<BackupHistoryEntry>> {
         let target_page_size: Option<i64> = active
             .map(|conn| conn.pragma_query_value(None, "page_size", |row| row.get(0)))
@@ -1635,17 +1654,23 @@ pub(super) mod v2 {
                 }
             }
 
+            // Seed the staged database first so even a legacy snapshot ends
+            // with the restore audit and reconnect is idempotent.
+            crate::seed::seed_sources(&mut conn)?;
+            crate::rules::loader::seed_bundled_packs(&mut conn)?;
             let tx = conn.transaction()?;
             let recorded = pre_restore
                 .map(|entry| record_history(&tx, entry))
                 .transpose()?;
-            let restored = serde_json::json!({
+            let mut restored = serde_json::json!({
                 "formatVersion": if staged.manifest.is_some() { 2 } else { 1 },
                 "preRestoreId": recorded.as_ref().map(|entry|entry.id),
-                "backupSha256": staged.sha256,
-                "backupFile": file.to_string_lossy().into_owned(),
                 "attachmentCount":staged.manifest.as_ref().map(|m|m.attachments.len())
             });
+            if let Some(file) = file {
+                restored["backupSha256"] = staged.sha256.clone().into();
+                restored["backupFile"] = file.to_string_lossy().into_owned().into();
+            }
             write_audit::<(), _>(
                 &tx,
                 "local_user",
@@ -1689,7 +1714,7 @@ pub(super) mod v2 {
             })
             .transpose()?;
 
-        prepare(&staged, active.as_ref(), pre_restore.as_ref(), file)?;
+        prepare(&staged, active.as_ref(), pre_restore.as_ref(), Some(file))?;
         let staged_database = staged.database_path();
         let mut installed = InstalledAttachments::install(&staged, &data_dir)?;
         match active.as_mut() {
@@ -1718,14 +1743,15 @@ pub(super) mod v2 {
         conn: &Connection,
         staged: &StagedBackup,
         entry: &BackupHistoryEntry,
+        ticketed: bool,
     ) -> CoreResult<HashMap<String, i64>> {
         validate_database(conn)?;
         let verified: bool = conn.query_row(
             "SELECT (SELECT count(*) FROM schema_migrations)=?1
              AND EXISTS(SELECT 1 FROM backup_history WHERE id=?2 AND kind='pre_restore' AND sha256=?3)
              AND EXISTS(SELECT 1 FROM audit_logs WHERE action='restore' AND entity_type='backup'
-               AND json_extract(after_json,'$.preRestoreId')=?2 AND json_extract(after_json,'$.backupSha256')=?4)",
-            params![staged.migrations, entry.id, entry.sha256, staged.sha256],
+               AND json_extract(after_json,'$.preRestoreId')=?2 AND json_extract(after_json,'$.backupSha256') IS ?4)",
+            params![staged.migrations, entry.id, entry.sha256, (!ticketed).then_some(&staged.sha256)],
             |r| r.get(0),
         )?;
         if !verified {
@@ -1777,10 +1803,24 @@ pub(super) mod v2 {
         passphrase: &str,
         failpoint: RestoreFailpoint,
     ) -> Result<RestoreOutcome, RestoreFailure> {
+        restore_checked(live, db_file, backup_file, passphrase, failpoint, None)
+    }
+
+    pub(super) fn restore_checked(
+        live: &mut Connection,
+        db_file: &Path,
+        backup_file: &Path,
+        passphrase: &str,
+        failpoint: RestoreFailpoint,
+        expected: Option<&str>,
+    ) -> Result<RestoreOutcome, RestoreFailure> {
         if !backup_file.is_absolute() || assert_usable_passphrase(passphrase).is_err() {
             return Err(RestoreFailure::new("input", "invalid_payload"));
         }
         let source = local_file(backup_file);
+        if expected.is_some() && source.as_deref().ok() != Some(backup_file) {
+            return Err(RestoreFailure::new("input", "restore_file_changed"));
+        }
         if matches!(&source, Err(CoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound) {
             return Err(RestoreFailure::new("input", "backup_not_found"));
         }
@@ -1794,11 +1834,15 @@ pub(super) mod v2 {
         let mut detached = false;
         let result = (|| -> CoreResult<RestoreOutcome> {
             let source = source?;
-            let staged = StagedBackup::open(&source, passphrase).inspect_err(|_| {
-                digest = fingerprint(&source).ok().map(|spec| spec.sha256);
-            })?;
-            digest = Some(staged.sha256.clone());
-
+            let staged = StagedBackup::open_checked(&source, passphrase, expected)
+                .inspect_err(|_| {
+                    if expected.is_none() {
+                        digest = fingerprint(&source).ok().map(|spec| spec.sha256);
+                    }
+                })?;
+            if expected.is_none() {
+                digest = Some(staged.sha256.clone());
+            }
             stage = "lock";
             let target = local_file(db_file)?;
             let data_dir = target
@@ -1834,7 +1878,7 @@ pub(super) mod v2 {
             // safety archive itself necessarily predates those two records.
             let rollback = NamedTempFile::new_in(staged.directory.path())?;
             active.backup(DatabaseName::Main, rollback.path(), None)?;
-            let recorded = prepare(&staged, Some(&active), Some(&entry), backup_file)?
+            let recorded = prepare(&staged, Some(&active), Some(&entry), expected.is_none().then_some(backup_file))?
                 .ok_or_else(|| invalid("missing pre_restore"))?;
             stage = "attachments";
             let mut installed = InstalledAttachments::install(&staged, data_dir)?;
@@ -1846,7 +1890,7 @@ pub(super) mod v2 {
             )?;
 
             stage = "verify";
-            let verification = verify_committed(&active, &staged, &recorded);
+            let verification = verify_committed(&active, &staged, &recorded, expected.is_some());
             let counts = match verification {
                 Ok(counts) if failpoint != RestoreFailpoint::AfterCommit => counts,
                 _ => {
@@ -1877,6 +1921,11 @@ pub(super) mod v2 {
             })
         })();
 
+        if expected.is_some() && stage == "stage_backup"
+            && matches!(&result, Err(CoreError::Conflict { code, .. }) if code == "restore_file_changed")
+        {
+            return Err(RestoreFailure::new("stage_backup", "restore_file_changed"));
+        }
         if rollback_failed {
             let mut err = RestoreFailure::new("verify", "restore_rollback_failed");
             err.pre_restore = pre_restore;
@@ -1935,5 +1984,146 @@ pub(super) mod v2 {
             let _ = live.busy_timeout(std::time::Duration::from_secs(5));
             err
         })
+    }
+}
+
+pub const RESTORE_TICKET_TTL_MS: i64 = 600_000;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreTicket {
+    pub ticket: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub expires_at_ms: i64,
+}
+
+struct Selection {
+    token: String,
+    path: PathBuf,
+    issued: i64,
+    fingerprint: v2::Fingerprint,
+}
+
+#[derive(Default)]
+pub struct RestoreTicketStore(Mutex<Option<Selection>>);
+
+fn changed() -> CoreError {
+    CoreError::conflict(
+        "restore_file_changed",
+        "選択後にバックアップファイルが変更されました。もう一度選び直してください。",
+    )
+}
+
+impl RestoreTicketStore {
+    pub fn issue(&self, path: &Path, now_ms: i64) -> CoreResult<RestoreTicket> {
+        let invalid = || {
+            CoreError::validation_coded(
+                "restore_file_invalid",
+                "バックアップファイルを選択してください。",
+            )
+        };
+        let path = v2::local_file(path).map_err(|_| invalid())?;
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("fwbak"))
+        {
+            return Err(invalid());
+        }
+        let fingerprint = v2::fingerprint(&path).map_err(|_| invalid())?;
+        let mut bytes = [0; 16];
+        rand::rngs::OsRng
+            .try_fill_bytes(&mut bytes)
+            .map_err(|_| CoreError::Internal("復元チケットを発行できません。".into()))?;
+        let ticket = RestoreTicket {
+            ticket: hex::encode(bytes),
+            file_name: path
+                .file_name()
+                .ok_or_else(invalid)?
+                .to_string_lossy()
+                .into_owned(),
+            size_bytes: fingerprint.size_bytes,
+            expires_at_ms: now_ms.saturating_add(RESTORE_TICKET_TTL_MS),
+        };
+        *self.0.lock().unwrap() = Some(Selection {
+            token: ticket.ticket.clone(),
+            path,
+            issued: now_ms,
+            fingerprint,
+        });
+        Ok(ticket)
+    }
+
+    fn consume(&self, ticket: &str, now_ms: i64) -> CoreResult<Selection> {
+        let selected = self
+            .0
+            .lock()
+            .unwrap()
+            .take_if(|s| s.token == ticket)
+            .ok_or_else(|| {
+                CoreError::validation_coded(
+                    "restore_ticket_invalid",
+                    "復元ファイルの選択が無効です。もう一度ファイルを選んでください。",
+                )
+            })?;
+        if !(0..RESTORE_TICKET_TTL_MS).contains(&now_ms.saturating_sub(selected.issued)) {
+            return Err(CoreError::validation_coded(
+                "restore_ticket_expired",
+                "ファイル選択から時間が経過しました。もう一度ファイルを選んでください。",
+            ));
+        }
+        if v2::local_file(&selected.path).ok().as_ref() != Some(&selected.path)
+            || v2::fingerprint(&selected.path).ok().as_ref() != Some(&selected.fingerprint)
+        {
+            return Err(changed());
+        }
+        Ok(selected)
+    }
+
+    pub fn redeem(&self, ticket: &str, now_ms: i64) -> CoreResult<PathBuf> {
+        Ok(self.consume(ticket, now_ms)?.path)
+    }
+}
+
+pub fn restore_with_ticket(
+    live: &mut Connection,
+    ctx: &crate::router::RouterContext,
+    tickets: &RestoreTicketStore,
+    body: Option<serde_json::Value>,
+    now_ms: i64,
+) -> crate::router::ApiResponse {
+    use crate::router::ApiResponse;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Request {
+        ticket: String,
+        passphrase: String,
+        #[serde(default)]
+        confirm_overwrite: bool,
+    }
+    let Ok(input) = serde_json::from_value::<Request>(body.unwrap_or_default()) else {
+        return ApiResponse::json(400, RestoreFailure::new("input", "invalid_payload"));
+    };
+    if !input.confirm_overwrite {
+        return ApiResponse::json(
+            400,
+            RestoreFailure::new("input", "restore_confirmation_required"),
+        );
+    }
+    let selected = match tickets.consume(&input.ticket, now_ms) {
+        Ok(selection) => selection,
+        Err(e) => return ApiResponse::from_error(e),
+    };
+    match v2::restore_checked(
+        live,
+        &ctx.db_file,
+        &selected.path,
+        &input.passphrase,
+        RestoreFailpoint::None,
+        Some(&selected.fingerprint.sha256),
+    ) {
+        Ok(outcome) => ApiResponse::ok(outcome),
+        Err(e) if e.error == "restore_file_changed" => ApiResponse::from_error(changed()),
+        Err(e) => ApiResponse::json(e.status, e),
     }
 }

@@ -62,7 +62,7 @@ pub enum DeliveryChannel {
 }
 
 impl DeliveryChannel {
-    fn parse(channel: Option<&str>) -> CoreResult<Self> {
+    pub(super) fn parse(channel: Option<&str>) -> CoreResult<Self> {
         match channel {
             None | Some("electronic") => Ok(Self::Electronic),
             Some("paper") => Ok(Self::Paper),
@@ -72,7 +72,7 @@ impl DeliveryChannel {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Electronic => "electronic",
             Self::Paper => "paper",
@@ -81,7 +81,7 @@ impl DeliveryChannel {
 }
 
 impl PrintOptions {
-    fn resolve(&self) -> CoreResult<(DeliveryChannel, String)> {
+    pub(super) fn resolve(&self) -> CoreResult<(DeliveryChannel, String)> {
         let channel = DeliveryChannel::parse(self.delivery_channel.as_deref())?;
         let date = self.issued_on.clone().unwrap_or_else(today_iso);
         let year = validate_exact_iso_date(&date)?.year();
@@ -248,7 +248,7 @@ fn valid_registration(number: &str) -> bool {
         && number.as_bytes()[1..].iter().all(u8::is_ascii_digit)
 }
 
-fn invoice_check(
+pub(super) fn invoice_check(
     profile: Option<&BusinessProfile>,
     buyer: Option<&str>,
     transaction: &str,
@@ -379,7 +379,7 @@ fn stamp_duty(
     Ok(result)
 }
 
-fn assemble_view(
+pub(super) fn assemble_view(
     conn: &Connection,
     order: Order,
     kind: PrintKind,
@@ -633,6 +633,23 @@ pub fn preview(
     Ok(view)
 }
 
+pub(super) fn next_number(
+    tx: &Connection,
+    kind: &str,
+    prefix: &str,
+    date: &str,
+) -> CoreResult<String> {
+    let year = validate_exact_iso_date(date)?.year();
+    let number: i64 = tx.query_row(
+        "INSERT INTO document_sequences(doc_type, calendar_year, last_no) VALUES (?1, ?2, 1)
+         ON CONFLICT(doc_type, calendar_year) DO UPDATE SET last_no = document_sequences.last_no + 1
+         RETURNING last_no",
+        params![kind, year],
+        |row| row.get(0),
+    )?;
+    Ok(format!("{prefix}-{year}-{number:06}"))
+}
+
 pub fn issue(
     conn: &mut Connection,
     kind: PrintKind,
@@ -658,15 +675,7 @@ pub fn issue(
         ));
     }
 
-    let year = validate_exact_iso_date(&doc.issued_on)?.year();
-    let number: i64 = tx.query_row(
-        "INSERT INTO document_sequences(doc_type, calendar_year, last_no) VALUES (?1, ?2, 1)
-         ON CONFLICT(doc_type, calendar_year) DO UPDATE SET last_no = document_sequences.last_no + 1
-         RETURNING last_no",
-        params![kind.record_kind(), year],
-        |row| row.get(0),
-    )?;
-    let doc_no = format!("{}-{year}-{number:06}", kind.number_prefix());
+    let doc_no = next_number(&tx, kind.record_kind(), kind.number_prefix(), &doc.issued_on)?;
     doc.doc_no = Some(doc_no.clone());
     doc.issued = true;
     doc.status = "issued".into();

@@ -18,7 +18,6 @@ pub struct AgendaAlert {
     pub kind: String,
     pub severity: String,
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub due_date: Option<String>,
     #[serde(rename = "ref")]
     pub reference: BTreeMap<String, Value>,
@@ -54,6 +53,7 @@ pub fn today_agenda(
     alerts.extend(obligation_alerts(conn, &today_str, soon_days)?);
     alerts.extend(task_alerts(conn, &today_str, soon_days)?);
     alerts.extend(document_review_alerts(conn, &today_str, soon_days)?);
+    alerts.extend(restore_drill_alerts(conn, &today_str)?);
     alerts.extend(backup_alerts(conn, &today_str, stale_days)?);
     alerts.extend(rule_pack_alerts(conn, &today_str, soon_days)?);
     alerts.extend(crate::services::cashflow::shortage_alert(conn, &today_str)?);
@@ -493,4 +493,47 @@ fn year_transition_checklist(
             ("items".into(), json!(items)),
         ]),
     }))
+}
+
+const RESTORE_DRILL_INTERVAL_DAYS: i64 = 90;
+
+fn restore_drill_alerts(conn: &Connection, today: &str) -> CoreResult<Vec<AgendaAlert>> {
+    let last: Option<String> = conn.query_row(
+        "SELECT substr(MAX(tested_at),1,10) FROM restore_test_logs WHERE result='success'",
+        [],
+        |r| r.get(0),
+    )?;
+    let interval = RESTORE_DRILL_INTERVAL_DAYS;
+    let (reason, severity, days, due_date) = if let Some(date) = &last {
+        let days = diff_days(today, date)?;
+        if days <= interval {
+            return Ok(vec![]);
+        }
+        (
+            "stale",
+            "overdue",
+            Some(days),
+            Some(crate::util::dates::add_days(date, interval)?),
+        )
+    } else {
+        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM backup_history)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            return Ok(vec![]);
+        }
+        ("never", "due_soon", None, None)
+    };
+    Ok(vec![AgendaAlert {
+        kind: "restore_drill".into(),
+        title: "復元テスト(復元ドリル)を実施してください".into(),
+        severity: severity.into(),
+        due_date,
+        reference: BTreeMap::from([
+            ("type".into(), json!("restore_test_logs")),
+            ("reason".into(), json!(reason)),
+            ("lastSuccessOn".into(), json!(last)),
+            ("daysSince".into(), json!(days)),
+            ("intervalDays".into(), json!(interval)),
+        ]),
+    }])
 }

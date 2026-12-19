@@ -183,6 +183,27 @@ pub fn dispatch(
     raw_path: &str,
     body: Option<Value>,
 ) -> ApiResponse {
+    dispatch_inner(conn, ctx, method, raw_path, body, false)
+}
+
+pub fn dispatch_ipc(
+    conn: &mut Connection,
+    ctx: &RouterContext,
+    method: &str,
+    raw_path: &str,
+    body: Option<Value>,
+) -> ApiResponse {
+    dispatch_inner(conn, ctx, method, raw_path, body, true)
+}
+
+fn dispatch_inner(
+    conn: &mut Connection,
+    ctx: &RouterContext,
+    method: &str,
+    raw_path: &str,
+    body: Option<Value>,
+    ipc: bool,
+) -> ApiResponse {
     let method = method.to_uppercase();
     let (path, query) = split_path_and_query(raw_path);
     let segments: Vec<&str> = path
@@ -193,6 +214,10 @@ pub fn dispatch(
 
     if segments.first() != Some(&"api") {
         return ApiResponse::err(404, "not_found", None);
+    }
+
+    if ipc && matches!((method.as_str(), &segments[1..]), ("POST", ["backup","restore"])) {
+        return ApiResponse::err(403, "restore_requires_dedicated_command", Some("本復元は専用の復元画面からのみ実行できます。".into()));
     }
 
     let mut body_val = body.unwrap_or(Value::Null);
@@ -1384,6 +1409,20 @@ pub fn dispatch(
         }
 
         // ---- Audit ----
+        (m, [kind @ ("credit-notes" | "corrected-invoices"), rest @ ..]) =>
+            crate::services::credit_notes::route(conn, m, kind, rest, &query, body_val, ACTOR)
+                .unwrap_or_else(ApiResponse::from_error),
+        ("GET", ["audit", "verify"]) => {
+            let expected = match (query.get("expectedHeadId"), query.get("expectedHeadHash")) {
+                (None, None) => None,
+                (Some(id), Some(hash)) if hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()) => {
+                    let Ok(id) = id.parse() else { return ApiResponse::err(400, "invalid_payload", None) };
+                    Some((id, hash.as_str()))
+                }
+                _ => return ApiResponse::err(400, "invalid_payload", None),
+            };
+            wrap(crate::audit::verify_chain(conn, expected))
+        }
         ("GET", ["audit"]) => {
             let filter = audit_filter(&query);
             wrap(list_audit(conn, &filter))

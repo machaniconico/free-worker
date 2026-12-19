@@ -12,6 +12,7 @@ pub mod bank_reconciliation;
 pub mod cashflow;
 pub mod classification_rules;
 pub mod content;
+pub mod credit_notes;
 pub mod csv_import;
 pub mod customers;
 pub mod documents;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -36,6 +36,11 @@ pub struct SalesAmounts {
     pub taxable_base_standard: i64,
     pub taxable_base_reduced: i64,
     pub national_output_tax: i64,
+    pub returns_standard: i64,
+    pub returns_reduced: i64,
+    pub returns_unallocated: i64,
+    pub national_return_tax: i64,
+    pub national_output_tax_after_returns: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -182,6 +187,7 @@ struct TaxPeriod {
     year_start: String,
     next_year: String,
     taxable_from: String,
+    registration_cutoff: Option<String>,
 }
 
 impl TaxPeriod {
@@ -193,20 +199,17 @@ impl TaxPeriod {
     ) -> Self {
         let year_start = format!("{year}-01-01");
         let next_year = format!("{}-01-01", year + 1);
-        let taxable_from = match registration {
-            Some(day)
-                if became_taxable != Some(false)
-                    && day >= year_start.as_str()
-                    && day < next_year.as_str() =>
-            {
-                day.to_owned()
-            }
-            _ => year_start.clone(),
-        };
+        let registration_cutoff =
+            registration.filter(|day| became_taxable != Some(false) && *day < next_year.as_str());
+        let taxable_from = registration_cutoff
+            .filter(|day| *day >= year_start.as_str())
+            .unwrap_or(&year_start)
+            .to_owned();
         Self {
             data_start: format!("{data_year}-01"),
             data_end: format!("{}-01", data_year + 1),
             year_start,
+            registration_cutoff: registration_cutoff.map(str::to_owned),
             next_year,
             taxable_from,
         }
@@ -263,12 +266,14 @@ fn sales_amounts(
 ) -> CoreResult<SalesAmounts> {
     let mut stmt = conn.prepare(
         "SELECT o.ordered_at, o.subtotal_tax_included, o.tax_amount, o.refund_status,
-           (SELECT tax_rate_summary FROM invoices WHERE order_id = o.id ORDER BY id DESC LIMIT 1)
+           (SELECT tax_rate_summary FROM invoices WHERE order_id = o.id ORDER BY id DESC LIMIT 1),
+           o.id
          FROM orders o WHERE o.ordered_at >= ?1 AND o.ordered_at < ?2
            AND o.payment_status <> 'cancelled' AND o.refund_status <> 'refunded' ORDER BY o.id",
     )?;
     let mut rows = stmt.query(params![&period.data_start, &period.data_end])?;
     let mut gross = GrossSales::default();
+    let mut pending_partial = BTreeSet::<i64>::new();
     while let Some(row) = rows.next()? {
         let dated: String = row.get(0)?;
         if period.ledger_date(&dated, warnings).is_none() {
@@ -278,12 +283,75 @@ fn sales_amounts(
         let tax: Option<i64> = row.get(2)?;
         let refund: String = row.get(3)?;
         let invoice_summary: Option<String> = row.get(4)?;
-        warnings.partial_refund |= refund == "partial";
+        if refund == "partial" {
+            pending_partial.insert(row.get(5)?);
+        }
         let split = split_sale(subtotal, tax, invoice_summary.as_deref(), rules, warnings);
         gross.standard += i128::from(split.0);
         gross.reduced += i128::from(split.1);
         gross.exempt += i128::from(split.2);
     }
+
+    // Select orders by refund date, but keep earlier events in refunds() so
+    // the first delta in this period uses the previous cumulative balance.
+    let mut returns = [0i128; 3];
+    let mut stmt = conn.prepare(
+        "SELECT o.id, o.ordered_at, o.subtotal_tax_included, o.tax_amount,
+           (SELECT tax_rate_summary FROM invoices WHERE order_id = o.id ORDER BY id DESC LIMIT 1)
+         FROM orders o WHERE o.payment_status <> 'cancelled' AND o.refund_status <> 'refunded'
+           AND o.ordered_at < ?2 AND o.id IN (
+             SELECT order_id FROM order_receivable_events WHERE kind='refund'
+               AND effective_on >= ?1 AND effective_on < ?2
+           )",
+    )?;
+    let mut rows = stmt.query(params![&period.data_start, &period.data_end])?;
+    while let Some(row) = rows.next()? {
+        let order: i64 = row.get(0)?;
+        let dated: String = row.get(1)?;
+        if dated < period.data_start {
+            if period
+                .registration_cutoff
+                .as_ref()
+                .is_some_and(|day| dated < *day)
+            {
+                continue;
+            }
+        } else if period.ledger_date(&dated, warnings).is_none() {
+            continue;
+        }
+        let summary: Option<String> = row.get(4)?;
+        let rates = refund_rates(conn, order, row.get(2)?, row.get(3)?, summary.as_deref())?;
+        let partial = pending_partial.contains(&order);
+        for event in super::credit_notes::refunds(conn, order)? {
+            if event.date < period.data_start
+                || event.date >= period.data_end
+                || period.ledger_date(&event.date, warnings).is_none()
+            {
+                continue;
+            }
+            let Some(amount) = event.amount() else {
+                warnings.partial_refund |= partial;
+                continue;
+            };
+            if amount <= 0 {
+                continue;
+            }
+            pending_partial.remove(&order);
+            let allocation = match rates {
+                [true, false] => Some([amount, 0]),
+                [false, true] => Some([0, amount]),
+                [true, true] => event.allocation(),
+                _ => None,
+            };
+            if let Some([standard, reduced]) = allocation {
+                returns[0] += i128::from(standard);
+                returns[1] += i128::from(reduced);
+            } else {
+                returns[2] += i128::from(amount);
+            }
+        }
+    }
+    warnings.partial_refund |= !pending_partial.is_empty();
     let standard = yen_total(gross.standard)?;
     let reduced = yen_total(gross.reduced)?;
     let exempt = yen_total(gross.exempt)?;
@@ -298,13 +366,49 @@ fn sales_amounts(
             rules.reduced_rate_bps,
         )),
     )?;
+    let returns_standard = yen_total(returns[0])?;
+    let returns_reduced = yen_total(returns[1])?;
+    let national_return_tax =
+        crate::util::money::national_return_tax(returns_standard, returns_reduced);
     Ok(SalesAmounts {
+        returns_standard,
+        returns_reduced,
+        returns_unallocated: yen_total(returns[2])?,
+        national_return_tax,
+        national_output_tax_after_returns: national_output_tax - national_return_tax,
         gross_standard: standard,
         gross_reduced: reduced,
         gross_exempt: exempt,
         taxable_base_standard,
         taxable_base_reduced,
         national_output_tax,
+    })
+}
+
+// A subtotal-only sale needs explicit evidence for a deduction. The fallback
+// standard rate used to estimate gross sales is insufficient on its own.
+fn refund_rates(
+    conn: &Connection,
+    order: i64,
+    gross: i64,
+    tax: Option<i64>,
+    summary: Option<&str>,
+) -> CoreResult<[bool; 2]> {
+    if let Some(invoice) = super::invoice_view::build_invoice_view(conn, order)? {
+        if !invoice.items.is_empty() {
+            return Ok(super::credit_notes::rate_limits(&invoice).map(|limit| limit > 0));
+        }
+    }
+    if let Some(amounts) = summary.and_then(invoice_tax_amounts) {
+        return Ok([amounts.contains_key(&10), amounts.contains_key(&8)]);
+    }
+    let matches = [10, 8].map(|rate| {
+        tax.is_some_and(|t| t > 0 && t == tax_from_inclusive_percent(gross, rate, RoundMode::Floor))
+    });
+    Ok(if matches == [true, true] {
+        [false, false]
+    } else {
+        matches
     })
 }
 
@@ -859,12 +963,12 @@ fn compare_in_tx(
         pre_invoice_credit_national: yen_total(pre_invoice_credit)?,
         transitional_credit_national: yen_total(credits.transitional)?,
         amount: rounded_amount(yen_total(
-            i128::from(sales.national_output_tax) - input_credit,
+            i128::from(sales.national_output_tax_after_returns) - input_credit,
         )?)?,
     };
     let simplified = simplified(
         rules,
-        sales.national_output_tax,
+        sales.national_output_tax_after_returns,
         business_class,
         base_period_taxable_sales,
     )?;
@@ -872,7 +976,7 @@ fn compare_in_tx(
         &rules.two_tenths_special,
         year,
         &period,
-        sales.national_output_tax,
+        sales.national_output_tax_after_returns,
         profile,
         base_period_taxable_sales,
         options.became_taxable_via_invoice,
@@ -881,7 +985,7 @@ fn compare_in_tx(
         &rules.three_tenths_special,
         year,
         &period,
-        sales.national_output_tax,
+        sales.national_output_tax_after_returns,
         profile,
         base_period_taxable_sales,
         options.became_taxable_via_invoice,
@@ -923,6 +1027,12 @@ fn compare_in_tx(
     }
     if flags.gross_derived {
         warnings.push("税込売上の税率別内訳が一部未確定です。請求書の税額内訳や登録税額で推定し、税率を判定できない売上は標準税率で試算しています。");
+    }
+    if sales.returns_unallocated > 0 {
+        warnings.push("refund_rate_unallocated");
+    }
+    if sales.national_output_tax_after_returns < 0 {
+        warnings.push("returns_exceed_output_tax");
     }
     if flags.partial_refund {
         warnings.push("部分返金の受注は、返金額の記録欄がないため返金前の金額で集計しています。");
