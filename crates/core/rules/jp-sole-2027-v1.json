@@ -1,0 +1,554 @@
+{
+  "schemaVersion": 1,
+  "packId": "jp-sole-2027-v1",
+  "fiscalYear": 2027,
+  "version": "1",
+  "effectiveFrom": "2027-01-01",
+  "effectiveUntil": "2027-12-31",
+  "checkedOn": "2026-11-28",
+  "sources": [
+    "S1",
+    "S2",
+    "S7",
+    "S16",
+    "S17",
+    "S18",
+    "S19",
+    "S20",
+    "S21",
+    "S22",
+    "S23",
+    "S24",
+    "S25"
+  ],
+  "rules": {
+    "consumptionTax": {
+      "standardRateBps": 1000,
+      "reducedRateBps": 800,
+      "invoiceTransitionalSchedule": [
+        {
+          "effectiveFrom": "2023-10-01",
+          "effectiveUntil": "2026-09-30",
+          "rateBps": 8000
+        },
+        {
+          "effectiveFrom": "2026-10-01",
+          "effectiveUntil": "2028-09-30",
+          "rateBps": 7000
+        },
+        {
+          "effectiveFrom": "2028-10-01",
+          "effectiveUntil": "2030-09-30",
+          "rateBps": 5000
+        },
+        {
+          "effectiveFrom": "2030-10-01",
+          "effectiveUntil": "2031-09-30",
+          "rateBps": 3000
+        },
+        {
+          "effectiveFrom": "2031-10-01",
+          "effectiveUntil": null,
+          "rateBps": 0
+        }
+      ],
+      "twoTenthsSpecial": {
+        "effectiveFrom": "2023-10-01",
+        "effectiveUntil": "2026-09-30",
+        "soleProprietorFirstFiscalYear": 2023,
+        "soleProprietorFinalFiscalYear": 2026,
+        "taxBurdenBps": 2000,
+        "basePeriodSalesLimit": 10000000
+      },
+      "threeTenthsSpecial": {
+        "effectiveFrom": "2027-01-01",
+        "effectiveUntil": "2028-12-31",
+        "soleProprietorFirstFiscalYear": 2027,
+        "soleProprietorFinalFiscalYear": 2028,
+        "taxBurdenBps": 3000,
+        "basePeriodSalesLimit": 10000000
+      },
+      "transitionalSupplierAnnualCaps": [
+        {
+          "periodStartingFrom": "2024-10-01",
+          "capYen": 1000000000
+        },
+        {
+          "periodStartingFrom": "2026-10-01",
+          "capYen": 100000000
+        }
+      ],
+      "simplifiedDeemedPurchaseBps": [
+        9000,
+        8000,
+        7000,
+        6000,
+        5000,
+        4000
+      ],
+      "simplifiedSalesLimit": 50000000
+    },
+    "incomeTax": {
+      "incomeTaxBrackets": [
+        {
+          "minIncomeYen": 0,
+          "rateBps": 500,
+          "quickDeductionYen": 0
+        },
+        {
+          "minIncomeYen": 1950000,
+          "rateBps": 1000,
+          "quickDeductionYen": 97500
+        },
+        {
+          "minIncomeYen": 3300000,
+          "rateBps": 2000,
+          "quickDeductionYen": 427500
+        },
+        {
+          "minIncomeYen": 6950000,
+          "rateBps": 2300,
+          "quickDeductionYen": 636000
+        },
+        {
+          "minIncomeYen": 9000000,
+          "rateBps": 3300,
+          "quickDeductionYen": 1536000
+        },
+        {
+          "minIncomeYen": 18000000,
+          "rateBps": 4000,
+          "quickDeductionYen": 2796000
+        },
+        {
+          "minIncomeYen": 40000000,
+          "rateBps": 4500,
+          "quickDeductionYen": 4796000
+        }
+      ],
+      "reconstructionSurtaxBps": 110,
+      "reconstructionSurtaxEffectiveUntil": "2027-12-31",
+      "defenseSurtaxBps": 100,
+      "basicDeductionNationalSchedule": [
+        {
+          "maxIncomeYen": 4890000,
+          "deductionYen": 1040000
+        },
+        {
+          "maxIncomeYen": 6550000,
+          "deductionYen": 670000
+        },
+        {
+          "maxIncomeYen": 23500000,
+          "deductionYen": 620000
+        },
+        {
+          "maxIncomeYen": 24000000,
+          "deductionYen": 480000
+        },
+        {
+          "maxIncomeYen": 24500000,
+          "deductionYen": 320000
+        },
+        {
+          "maxIncomeYen": 25000000,
+          "deductionYen": 160000
+        },
+        {
+          "maxIncomeYen": null,
+          "deductionYen": 0
+        }
+      ],
+      "basicDeductionResident": 430000,
+      "blueReturnDeductions": [
+        650000,
+        550000,
+        100000
+      ],
+      "salaryDeductionBrackets": [
+        {
+          "maxGrossYen": 2200000,
+          "deductionRateBps": 0,
+          "deductionOffsetYen": 740000
+        },
+        {
+          "maxGrossYen": 3600000,
+          "deductionRateBps": 3000,
+          "deductionOffsetYen": 80000
+        },
+        {
+          "maxGrossYen": 6600000,
+          "deductionRateBps": 2000,
+          "deductionOffsetYen": 440000
+        },
+        {
+          "maxGrossYen": 8500000,
+          "deductionRateBps": 1000,
+          "deductionOffsetYen": 1100000
+        },
+        {
+          "maxGrossYen": null,
+          "deductionRateBps": 0,
+          "deductionOffsetYen": 1950000
+        }
+      ],
+      "salaryIncomeFixedBands": [
+        {
+          "minGrossYen": 691000,
+          "maxGrossYen": 740999,
+          "incomeYen": 0
+        },
+        {
+          "minGrossYen": 2191000,
+          "maxGrossYen": 2192999,
+          "incomeYen": 1451000
+        },
+        {
+          "minGrossYen": 2193000,
+          "maxGrossYen": 2195999,
+          "incomeYen": 1453000
+        },
+        {
+          "minGrossYen": 2196000,
+          "maxGrossYen": 2199999,
+          "incomeYen": 1456000
+        }
+      ],
+      "salaryIncomeRoundingFrom": 2200000,
+      "salaryIncomeRoundingUntil": 6600000,
+      "salaryIncomeRoundingUnit": 4000,
+      "residentTaxRateBps": 1000,
+      "perCapitaYen": 5000,
+      "businessTaxOwnerDeduction": 2900000,
+      "kokuhoDefaultParams": [
+        {
+          "key": "medical",
+          "incomeRateBps": 751,
+          "perPersonYen": 47600,
+          "capYen": 670000
+        },
+        {
+          "key": "senior_support",
+          "incomeRateBps": 280,
+          "perPersonYen": 17600,
+          "capYen": 260000
+        },
+        {
+          "key": "care",
+          "incomeRateBps": 243,
+          "perPersonYen": 17800,
+          "capYen": 170000
+        },
+        {
+          "key": "child_support",
+          "incomeRateBps": 27,
+          "perPersonYen": 1873,
+          "capYen": 30000
+        }
+      ],
+      "kokuhoExampleMunicipality": "東京都新宿区",
+      "sideJobFilingThresholdYen": 200000
+    },
+    "withholding": {
+      "remunerationBrackets": [
+        {
+          "minIncomeYen": 0,
+          "rateBps": 1021,
+          "quickDeductionYen": 0
+        },
+        {
+          "minIncomeYen": 1000000,
+          "rateBps": 2042,
+          "quickDeductionYen": 102100
+        }
+      ],
+      "shiharaiChoshoThresholdYen": 50000
+    },
+    "assets": {
+      "smallAssetSpecial": [
+        {
+          "effectiveFrom": "2006-04-01",
+          "effectiveUntil": "2026-03-31",
+          "exclusiveMaxCostYen": 300000,
+          "annualCapYen": 3000000
+        },
+        {
+          "effectiveFrom": "2026-04-01",
+          "effectiveUntil": "2029-03-31",
+          "exclusiveMaxCostYen": 400000,
+          "annualCapYen": 3000000
+        }
+      ],
+      "straightLineRateBpsByLife": {
+        "2": 5000,
+        "3": 3340,
+        "4": 2500,
+        "5": 2000,
+        "6": 1670,
+        "7": 1430,
+        "8": 1250,
+        "9": 1120,
+        "10": 1000,
+        "11": 910,
+        "12": 840,
+        "13": 770,
+        "14": 720,
+        "15": 670,
+        "16": 630,
+        "17": 590,
+        "18": 560,
+        "19": 530,
+        "20": 500,
+        "21": 480,
+        "22": 460,
+        "23": 440,
+        "24": 420,
+        "25": 400,
+        "26": 390,
+        "27": 380,
+        "28": 360,
+        "29": 350,
+        "30": 340,
+        "31": 330,
+        "32": 320,
+        "33": 310,
+        "34": 300,
+        "35": 290,
+        "36": 280,
+        "37": 280,
+        "38": 270,
+        "39": 260,
+        "40": 250,
+        "41": 250,
+        "42": 240,
+        "43": 240,
+        "44": 230,
+        "45": 230,
+        "46": 220,
+        "47": 220,
+        "48": 210,
+        "49": 210,
+        "50": 200
+      },
+      "depreciableAssetTaxExemptionYen": 1800000
+    },
+    "stampDuty": {
+      "stampDutyReceiptTiers": [
+        {
+          "minAmountYen": 0,
+          "dutyYen": 0
+        },
+        {
+          "minAmountYen": 50000,
+          "dutyYen": 200
+        },
+        {
+          "minAmountYen": 1000001,
+          "dutyYen": 400
+        },
+        {
+          "minAmountYen": 2000001,
+          "dutyYen": 600
+        },
+        {
+          "minAmountYen": 3000001,
+          "dutyYen": 1000
+        },
+        {
+          "minAmountYen": 5000001,
+          "dutyYen": 2000
+        },
+        {
+          "minAmountYen": 10000001,
+          "dutyYen": 4000
+        },
+        {
+          "minAmountYen": 20000001,
+          "dutyYen": 6000
+        },
+        {
+          "minAmountYen": 30000001,
+          "dutyYen": 10000
+        },
+        {
+          "minAmountYen": 50000001,
+          "dutyYen": 20000
+        },
+        {
+          "minAmountYen": 100000001,
+          "dutyYen": 40000
+        },
+        {
+          "minAmountYen": 200000001,
+          "dutyYen": 60000
+        },
+        {
+          "minAmountYen": 300000001,
+          "dutyYen": 100000
+        },
+        {
+          "minAmountYen": 500000001,
+          "dutyYen": 150000
+        },
+        {
+          "minAmountYen": 1000000001,
+          "dutyYen": 200000
+        }
+      ]
+    },
+    "freelanceAct": {
+      "freelanceActMaxPaymentDays": 60
+    },
+    "calendar": {
+      "holidays": [
+        "2027-01-01",
+        "2027-01-11",
+        "2027-02-11",
+        "2027-02-23",
+        "2027-03-21",
+        "2027-03-22",
+        "2027-04-29",
+        "2027-05-03",
+        "2027-05-04",
+        "2027-05-05",
+        "2027-07-19",
+        "2027-08-11",
+        "2027-09-20",
+        "2027-09-23",
+        "2027-10-11",
+        "2027-11-03",
+        "2027-11-23"
+      ],
+      "templates": [
+        {
+          "key": "income_tax_return",
+          "title": "所得税・復興特別所得税の確定申告",
+          "yearOffset": 1,
+          "month": 3,
+          "day": 15,
+          "shiftToBusinessDay": true,
+          "sourceId": "S22"
+        },
+        {
+          "key": "consumption_tax_return",
+          "title": "消費税・地方消費税の確定申告（対象者）",
+          "yearOffset": 1,
+          "month": 3,
+          "day": 31,
+          "shiftToBusinessDay": true,
+          "sourceId": "S17"
+        },
+        {
+          "key": "estimated_income_tax_1",
+          "title": "予定納税 第1期（対象者）",
+          "yearOffset": 0,
+          "month": 7,
+          "day": 31,
+          "shiftToBusinessDay": true,
+          "sourceId": "S21"
+        },
+        {
+          "key": "estimated_income_tax_2",
+          "title": "予定納税 第2期（対象者）",
+          "yearOffset": 0,
+          "month": 11,
+          "day": 30,
+          "shiftToBusinessDay": true,
+          "sourceId": "S21"
+        },
+        {
+          "key": "depreciable_asset_return",
+          "title": "償却資産の申告（対象者）",
+          "yearOffset": 1,
+          "month": 1,
+          "day": 31,
+          "shiftToBusinessDay": true,
+          "sourceId": "S18"
+        },
+        {
+          "key": "simplified_tax_election",
+          "title": "簡易課税選択届出の原則期限（移行特例を確認）",
+          "yearOffset": 0,
+          "month": 12,
+          "day": 31,
+          "shiftToBusinessDay": false,
+          "sourceId": "S17"
+        }
+      ]
+    },
+    "transitions": [
+      {
+        "key": "invoice_2wari_expiry",
+        "title": "2割特例の最終対象日（この日を含む課税期間まで）",
+        "date": "2026-09-30",
+        "sourceId": "S17"
+      },
+      {
+        "key": "invoice_80_to_70_stepdown",
+        "title": "免税事業者等からの仕入税額控除が70%に切替",
+        "date": "2026-10-01",
+        "sourceId": "S17"
+      },
+      {
+        "key": "invoice_3wari_start",
+        "title": "対象の個人事業者に3割特例を適用",
+        "date": "2027-01-01",
+        "sourceId": "S17"
+      },
+      {
+        "key": "invoice_70_to_50_stepdown",
+        "title": "免税事業者等からの仕入税額控除が50%に切替",
+        "date": "2028-10-01",
+        "sourceId": "S17"
+      },
+      {
+        "key": "blue_small_asset_expiry",
+        "title": "少額減価償却資産の取得特例の期限",
+        "date": "2029-03-31",
+        "sourceId": "S18"
+      },
+      {
+        "key": "invoice_50_to_30_stepdown",
+        "title": "免税事業者等からの仕入税額控除が30%に切替",
+        "date": "2030-10-01",
+        "sourceId": "S17"
+      },
+      {
+        "key": "invoice_30_to_0_stepdown",
+        "title": "免税事業者等からの経過措置による仕入税額控除が終了",
+        "date": "2031-10-01",
+        "sourceId": "S17"
+      }
+    ]
+  },
+  "provisional": [
+    {
+      "path": "incomeTax",
+      "reason": "令和9年度税制改正の反映前です。税率・控除は2026年分の値を据え置いています。",
+      "basis": "pending_legislation",
+      "reviewAfter": "2027-04-01",
+      "sourceId": "S22"
+    },
+    {
+      "path": "incomeTax.defenseSurtaxBps",
+      "reason": "防衛特別所得税と復興特別所得税の内訳（1.0%／1.1%）は一次出典で確認してください。",
+      "basis": "unverified",
+      "reviewAfter": "2027-04-01",
+      "sourceId": "S22"
+    },
+    {
+      "path": "incomeTax.kokuhoDefaultParams",
+      "reason": "2027年度の国保賦課限度額・料率は未公表のため、2026年度の値を据え置いています。",
+      "basis": "unpublished",
+      "reviewAfter": "2027-06-01",
+      "sourceId": "S25"
+    },
+    {
+      "path": "calendar.holidays",
+      "reason": "2028年の国民の祝日は未公表のため、2028年の期限は土日・年末年始のみで補正します。",
+      "basis": "unpublished",
+      "reviewAfter": "2027-03-01"
+    }
+  ],
+  "sha256": "0b33567c36989b6b342bef2e6e7087fb96c997f6c5a63a2a697728c16148cb42"
+}

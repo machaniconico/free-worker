@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use chrono::Datelike;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::error::CoreResult;
 use crate::rules::calendar::rule_pack_alerts;
@@ -62,6 +63,10 @@ pub fn today_agenda(
     alerts.extend(crate::services::sidejob_payroll::agenda_alerts(
         conn, &today_str, soon_days,
     )?);
+
+    if let Some(checklist) = year_transition_checklist(conn, &today_str, soon_days, &alerts)? {
+        alerts.push(checklist);
+    }
 
     let mut recurring = conn.prepare("SELECT id, plan_name, next_billing_date FROM recurring_billings
         WHERE status='active' AND next_billing_date <= ?1 ORDER BY id")?;
@@ -286,4 +291,206 @@ fn severity_rank(s: &str) -> u8 {
         "due_soon" => 1,
         _ => 2,
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChecklistItem {
+    key: &'static str,
+    title: String,
+    due_date: String,
+    status: &'static str,
+    source_id: Option<&'static str>,
+    covered_by: Vec<&'static str>,
+    obligation_id: Option<i64>,
+}
+
+impl ChecklistItem {
+    fn new(
+        key: &'static str,
+        title: impl Into<String>,
+        due_date: String,
+        source_id: Option<&'static str>,
+    ) -> Self {
+        Self {
+            key,
+            title: title.into(),
+            due_date,
+            source_id,
+            status: "todo",
+            covered_by: Vec::new(),
+            obligation_id: None,
+        }
+    }
+
+    fn covered(&mut self, conn: &Connection, year: i32) -> CoreResult<bool> {
+        let row = conn.query_row(
+            "SELECT id,status FROM obligations WHERE fiscal_year=?1 AND rule_key=?2 ORDER BY id LIMIT 1",
+            rusqlite::params![year, self.key],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        ).optional()?;
+        let Some((id, status)) = row else {
+            return Ok(false);
+        };
+        if super::obligations::is_closed(&status) {
+            self.status = "done";
+        } else {
+            self.status = "scheduled";
+            self.obligation_id = Some(id);
+            self.covered_by.push("obligation");
+        }
+        Ok(true)
+    }
+}
+
+fn year_transition_checklist(
+    conn: &Connection,
+    today: &str,
+    soon_days: i64,
+    alerts: &[AgendaAlert],
+) -> CoreResult<Option<AgendaAlert>> {
+    use super::sidejob_payroll::{move_due, remittances};
+    let today = today.get(..10).unwrap_or_default();
+    let date = crate::util::dates::validate_exact_iso_date(today)?;
+    let from = match date.month() {
+        12 => date.year(),
+        1 | 2 => date.year() - 1,
+        _ => return Ok(None),
+    };
+    let to = from + 1;
+    let mut calendar = ChecklistItem::new(
+        "next_year_calendar",
+        format!("{to}年分の税務カレンダーを生成"),
+        format!("{from}-12-31"),
+        None,
+    );
+    if !crate::rules::loader::has_active_pack(conn, to)? {
+        calendar.status = "blocked";
+        calendar.covered_by.push("rule_pack_missing_year");
+    } else if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM obligations WHERE fiscal_year=?1 AND auto_generated=1)",
+        [to],
+        |r| r.get(0),
+    )? {
+        calendar.status = "done";
+    }
+
+    // The salary report already covers all paid workers in this window, even before due_soon.
+    let salary_report = alerts.iter().any(|a| {
+        a.kind == "payroll_salary_report"
+            && a.reference.get("fiscalYear").and_then(Value::as_i64) == Some(i64::from(from))
+    });
+    let mut withholding = ChecklistItem::new(
+        "withholding_special_remittance",
+        "源泉所得税の納付を確認",
+        move_due(conn, to, 1, 20)?,
+        Some("S20"),
+    );
+    if !withholding.covered(conn, from)? {
+        let january = format!("{to}-01-");
+        if super::subcontracts::outstanding_withholding(conn, today, false)?
+            .iter()
+            .any(|d| d.due_date.starts_with(&january))
+        {
+            withholding.covered_by.push("subcontract_withholding");
+        }
+        if salary_report
+            && remittances(conn, Some(from), today)?
+                .iter()
+                .any(|d| d.due_date.starts_with(&january))
+        {
+            withholding.covered_by.push("payroll_withholding");
+        }
+        withholding.status = if withholding.covered_by.is_empty() {
+            "not_applicable"
+        } else {
+            "scheduled"
+        };
+    }
+
+    let deadline = move_due(conn, to, 1, 31)?;
+    let mut assets = ChecklistItem::new(
+        "depreciable_asset_return",
+        "償却資産を申告",
+        deadline.clone(),
+        Some("S18"),
+    );
+    if !assets.covered(conn, from)?
+        && !conn.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM fixed_assets WHERE depreciable_asset_tax_flag=1)",
+            [],
+            |r| r.get(0),
+        )?
+    {
+        assets.status = "not_applicable";
+    }
+    let mut reports = ChecklistItem::new(
+        "statutory_reports",
+        "法定調書・給与支払報告書を確認",
+        deadline,
+        Some("S20"),
+    );
+    if !reports.covered(conn, from)? {
+        let paid: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM subcontractor_orders
+             WHERE status='paid' AND paid_on >= ?1 AND paid_on < ?2 AND paid_on < ?3)",
+            rusqlite::params![format!("{from}-01-01"), format!("{to}-01-01"), format!("{today}~")],
+            |r| r.get(0),
+        )?;
+        if !paid {
+            if salary_report {
+                reports.status = "scheduled";
+                reports.covered_by.push("payroll_salary_report");
+            } else {
+                reports.status = "not_applicable";
+            }
+        }
+    }
+
+    let mut closing = ChecklistItem::new(
+        "annual_closing",
+        format!("{from}年分の帳簿を締める"),
+        move_due(conn, to, 3, 15)?,
+        Some("S22"),
+    );
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM period_closures WHERE period_kind='year'
+         AND period_key=?1 AND status IN ('soft_closed','hard_locked'))",
+        [from.to_string()],
+        |r| r.get(0),
+    )? {
+        closing.status = "done";
+    }
+
+    let items = [calendar, withholding, assets, reports, closing];
+    let open = items
+        .iter()
+        .filter(|i| matches!(i.status, "todo" | "blocked"));
+    let open_count = open.clone().count();
+    let earliest = open.map(|i| &i.due_date).min();
+    let due = earliest.or_else(|| {
+        items
+            .iter()
+            .filter(|i| i.status == "scheduled")
+            .map(|i| &i.due_date)
+            .min()
+    });
+    let Some(due) = due else { return Ok(None) };
+    let severity = match due_status(earliest.map(String::as_str), today, soon_days)? {
+        DueStatus::Overdue => "overdue",
+        DueStatus::DueSoon => "due_soon",
+        _ => "info",
+    };
+    Ok(Some(AgendaAlert {
+        kind: "year_transition_checklist".into(),
+        severity: severity.into(),
+        title: format!("年跨ぎチェックリスト（{from}年分の締め・{to}年分の準備）"),
+        due_date: Some(due.clone()),
+        reference: BTreeMap::from([
+            ("fromYear".into(), json!(from)),
+            ("toYear".into(), json!(to)),
+            ("openCount".into(), json!(open_count)),
+            ("items".into(), json!(items)),
+        ]),
+    }))
 }

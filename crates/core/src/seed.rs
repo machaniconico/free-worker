@@ -125,7 +125,7 @@ pub const SOURCES: &[SourceSeed] = &[
         id: "S18",
         title: "国税庁 減価償却(No.2100)・一括(No.5403)・少額特例(No.5408) / 総務省 償却資産税",
         url: "https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/2100.htm",
-        note: "固定資産台帳・少額資産特例の取得日別基準・年300万円上限・定額法・償却資産申告150万免税点",
+        note: "固定資産台帳・少額資産特例の取得日別基準・年300万円上限・定額法・償却資産申告の免税点は令和8年度まで150万円、令和9年度以後180万円",
     },
     SourceSeed {
         id: "S19",

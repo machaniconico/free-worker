@@ -10,14 +10,15 @@ use crate::services::tax_report::AnnualReportTotals;
 use crate::util::dates::{add_days, today_iso, validate_exact_iso_date};
 
 use super::canonical::{canonical_json, canonical_sha256, sha256_text};
-use super::loader::{active_pack, get_pack, load_pack_rules, PackMeta};
-use super::schema::{date_range, valid_year, RulesV1};
+use super::loader::{active_pack, get_pack, load_pack, load_pack_rules, PackMeta};
+use super::schema::{date_range, valid_year, ProvisionalItem, RulesV1};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedRules {
     pub pack: PackMeta,
     pub rules: Value,
+    pub provisional: Vec<ProvisionalView>,
     pub overrides_applied: Vec<String>,
     pub resolution: &'static str,
     pub resolved_sha256: String,
@@ -277,15 +278,53 @@ fn override_audit(entry: &RuleOverride, pack: &PackMeta) -> Value {
         "override": entry })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionalView {
+    pub path: String,
+    pub reason: String,
+    pub basis: String,
+    pub source_id: Option<String>,
+    pub review_after: Option<String>,
+    pub overridden: bool,
+}
+
+impl ProvisionalView {
+    pub fn warning(&self) -> String {
+        format!("要確認: 暫定値を含みます（{}）— {}", self.path, self.reason)
+    }
+}
+
+fn provisional_views(items: Vec<ProvisionalItem>, applied: &[String]) -> Vec<ProvisionalView> {
+    fn descendant(path: &str, parent: &str) -> bool {
+        path.strip_prefix(parent)
+            .is_some_and(|suffix| suffix.starts_with('.'))
+    }
+    items
+        .into_iter()
+        .map(|item| ProvisionalView {
+            overridden: applied
+                .iter()
+                .any(|p| p == &item.path || descendant(p, &item.path) || descendant(&item.path, p)),
+            path: item.path,
+            reason: item.reason,
+            basis: item.basis,
+            source_id: item.source_id,
+            review_after: item.review_after,
+        })
+        .collect()
+}
+
 fn resolve_active(conn: &Connection, year: i32, as_of: &str) -> CoreResult<ResolvedRules> {
     let pack = active_pack(conn, year)?;
-    let base = load_pack_rules(conn, &pack)?;
+    let (base, items) = load_pack(conn, &pack)?;
     let existing = list_overrides(conn, Some(year))?;
     let (rules, overrides_applied) = apply_overrides(&base, &existing, year, as_of)?;
     Ok(ResolvedRules {
         pack,
         resolved_sha256: canonical_sha256(&rules)?,
         rules,
+        provisional: provisional_views(items, &overrides_applied),
         overrides_applied,
         resolution: "active",
         snapshot_id: None,
@@ -305,6 +344,7 @@ pub fn resolve_rules_on(conn: &Connection, year: i32, as_of: &str) -> CoreResult
         validate_rules(&rules, year)?;
         let pack = get_pack(conn, &pack_id)?;
         return Ok(ResolvedRules {
+            provisional: provisional_views(load_pack(conn, &pack)?.1, &[]),
             pack,
             rules,
             overrides_applied: Vec::new(),

@@ -20,6 +20,20 @@ pub struct RulePackV1 {
     pub sources: Vec<String>,
     pub sha256: String,
     pub rules: RulesV1,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provisional: Vec<ProvisionalItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProvisionalItem {
+    pub path: String,
+    pub reason: String,
+    pub basis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_after: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,10 +249,8 @@ pub fn date_range(from: Option<&str>, until: Option<&str>) -> CoreResult<()> {
     Ok(())
 }
 
-fn is_source(s: &str) -> bool {
-    s.strip_prefix('S')
-        .and_then(|s| s.parse::<u8>().ok())
-        .is_some_and(|n| (1..=25).contains(&n) && format!("S{n}") == s)
+pub(super) fn is_source(s: &str) -> bool {
+    crate::seed::SOURCES.iter().any(|source| source.id == s)
 }
 
 fn unique_keys<'a>(keys: impl Iterator<Item = &'a str>) -> bool {

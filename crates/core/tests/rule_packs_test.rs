@@ -70,7 +70,7 @@ fn rule_packs_bundled_packs_seed_once_with_verified_sha() {
     let (s2, b2) = call(&mut conn, &c, "GET", "/api/rule-packs", None);
     assert_eq!(s2, 200);
     let arr = b2.as_array().unwrap();
-    assert_eq!(arr.len(), 2);
+    assert_eq!(arr.len(), 3);
     for p in arr {
         assert_eq!(p["sourceOrigin"], "bundled");
         assert_eq!(p["isActive"], true);
@@ -406,7 +406,7 @@ fn rule_packs_import_conflict_preserves_bundled_sha_and_audits_once() {
 
     free_worker_core::rules::loader::seed_bundled_packs(&mut conn).expect("first reseed ok");
     let after_first = audit_count(&conn);
-    assert_eq!(after_first, before_audit + 2);
+    assert_eq!(after_first, before_audit + 3);
 
     free_worker_core::rules::loader::seed_bundled_packs(&mut conn).expect("second reseed ok");
     assert_eq!(audit_count(&conn), after_first);

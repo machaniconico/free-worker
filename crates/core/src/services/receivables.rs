@@ -259,11 +259,11 @@ fn load(
     }
     // Even future events distinguish dated state from legacy undated order flags.
     let mut stmt = conn.prepare(
-        "SELECT *, effective_on <= ?2 AS active FROM order_receivable_events
+        "SELECT *, effective_on < ?2 AS active FROM order_receivable_events
          WHERE order_id IN (SELECT value FROM json_each(?1))
          ORDER BY order_id, kind, effective_on, id",
     )?;
-    let mut rows = stmt.query(params![keys, cutoff])?;
+    let mut rows = stmt.query(params![keys, format!("{cutoff}~")])?;
     while let Some(row) = rows.next()? {
         let l = ledgers.get_mut(&row.get::<_, i64>("order_id")?).unwrap();
         let slot = if row.get::<_, String>("kind")? == "payment" {
@@ -294,9 +294,9 @@ fn append(
     let previous = conn
         .query_row(
             "SELECT * FROM order_receivable_events
-         WHERE order_id = ?1 AND kind = ?2 AND effective_on <= ?3
+         WHERE order_id = ?1 AND kind = ?2 AND effective_on < ?3
          ORDER BY effective_on DESC, id DESC LIMIT 1",
-            params![id, kind, date],
+            params![id, kind, format!("{date}~")],
             Event::read,
         )
         .optional()?;

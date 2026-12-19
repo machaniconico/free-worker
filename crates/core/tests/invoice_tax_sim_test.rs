@@ -764,3 +764,51 @@ fn invoice_tax_sim_mixed_sale_respects_both_recorded_tax_amounts() {
     assert_eq!(body["sales"]["nationalOutputTax"], json!(62));
     assert_eq!(body["general"]["nationalTax"], json!(0));
 }
+
+fn assert_projected_supplier_cap_matches_twin(standard_date: &str, reduced_date: &str) {
+    let (_dir, ctx, mut conn) = setup!();
+    let (_twin_dir, twin_ctx, mut twin) = setup!();
+    for (db, context, year) in [(&mut conn, &ctx, 2026), (&mut twin, &twin_ctx, 2027)] {
+        for (suffix, gross, tax, rate) in [
+            (standard_date, 66_000_000, 6_000_000, 1000),
+            (reduced_date, 54_000_000, 4_000_000, 800),
+        ] {
+            let resp = dispatch(
+                db,
+                context,
+                "POST",
+                "/api/expenses",
+                Some(json!({
+                    "spentAt": format!("{year}-{suffix}"),
+                    "vendor": "Vendor Alpha",
+                    "category": "consumables",
+                    "amountTaxIncluded": gross,
+                    "taxAmount": tax,
+                    "taxRateBps": rate,
+                    "invoiceStatus": "non_qualified"
+                })),
+            );
+            assert_eq!(resp.status, 201, "{}", resp.body);
+        }
+    }
+    let transition = dispatch(
+        &mut conn,
+        &ctx,
+        "GET",
+        "/api/tax-sim/year-transition?fromYear=2026&businessClass=1",
+        None,
+    );
+    assert_eq!(transition.status, 200);
+    let expected = get_sim(&mut twin, &twin_ctx, 2027, 1);
+    assert_eq!(transition.body["projected"], expected);
+}
+
+#[test]
+fn projected_supplier_cap_orders_legacy_month_with_full_date() {
+    assert_projected_supplier_cap_matches_twin("04-01", "11");
+}
+
+#[test]
+fn projected_supplier_cap_orders_same_day_by_time_before_id() {
+    assert_projected_supplier_cap_matches_twin("04-01T15:00:00", "04-01T09:00:00");
+}

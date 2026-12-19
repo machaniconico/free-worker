@@ -79,7 +79,7 @@ fn phase34_offline_business_workflow() {
         .map(|pack| pack["fiscalYear"].as_i64().unwrap())
         .collect();
     active_years.sort_unstable();
-    assert_eq!(active_years, [2025, 2026]);
+    assert_eq!(active_years, [2025, 2026, 2027]);
     let resolved = desk.get("/api/rule-packs/active?year=2026");
     assert_eq!(resolved["pack"]["packId"], "jp-sole-2026-v1");
 

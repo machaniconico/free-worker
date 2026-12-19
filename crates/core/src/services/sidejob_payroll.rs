@@ -1122,7 +1122,7 @@ pub struct Remittance {
     pub payment_ids: Vec<i64>,
 }
 
-fn move_due(conn: &Connection, year: i32, month: u32, day: u32) -> CoreResult<String> {
+pub(super) fn move_due(conn: &Connection, year: i32, month: u32, day: u32) -> CoreResult<String> {
     let packs = crate::rules::loader::list_packs(conn, None)?;
     let target = format!("{year:04}-{month:02}-{day:02}");
     let active = packs

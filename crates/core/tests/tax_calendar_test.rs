@@ -68,23 +68,23 @@ fn tax_calendar_agenda_alerts() {
     )
     .unwrap();
 
-    let missing = dispatch(&mut conn, &rc, "GET", "/api/agenda?today=2026-10-31", None);
+    let missing = dispatch(&mut conn, &rc, "GET", "/api/agenda?today=2027-10-31", None);
     assert_eq!(missing.status, 200);
-    let has_2027_absent = missing.body["alerts"]
+    let has_2028_absent = missing.body["alerts"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|a| a["kind"] == "rule_pack_missing_year" && a["ref"]["fiscalYear"] == 2027);
-    assert!(!has_2027_absent);
+        .any(|a| a["kind"] == "rule_pack_missing_year" && a["ref"]["fiscalYear"] == 2028);
+    assert!(!has_2028_absent);
 
-    let present = dispatch(&mut conn, &rc, "GET", "/api/agenda?today=2026-11-01", None);
+    let present = dispatch(&mut conn, &rc, "GET", "/api/agenda?today=2027-11-01", None);
     assert_eq!(present.status, 200);
-    let has_2027_absent_present = present.body["alerts"]
+    let has_2028_absent_present = present.body["alerts"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|a| a["kind"] == "rule_pack_missing_year" && a["ref"]["fiscalYear"] == 2027);
-    assert!(has_2027_absent_present);
+        .any(|a| a["kind"] == "rule_pack_missing_year" && a["ref"]["fiscalYear"] == 2028);
+    assert!(has_2028_absent_present);
 
     for alert in present.body["alerts"].as_array().unwrap() {
         assert!(alert["kind"].is_string());

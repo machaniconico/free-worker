@@ -397,10 +397,22 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
         Err(crate::error::CoreError::NotFound(_)) => None,
         Err(err) => return Err(err),
     };
-    let comparison = estimate
-        .as_ref()
-        .map(|_| invoice_tax_sim::compare_in_tx(&tx, year, Default::default()))
-        .transpose()?;
+    let (comparison, provisional, defense) = if estimate.is_some() {
+        let (comparison, tax) = invoice_tax_sim::annual_comparison(&tx, year)?;
+        (
+            Some(comparison),
+            tax.provisional,
+            tax.rules.income_tax.defense_surtax_bps > 0,
+        )
+    } else {
+        (None, Vec::new(), false)
+    };
+    let tax = "税額・源泉・予定納税";
+    let reference = "参考・消費税方式比較";
+    let income_pending = provisional.iter().any(|p| p.path.starts_with("incomeTax"));
+    let consumption_pending = provisional
+        .iter()
+        .any(|p| p.path.starts_with("consumptionTax"));
     let fields = estimate.as_ref().map(|e| &e.exact_fields);
     let dates = {
         let mut stmt = tx.prepare(
@@ -412,7 +424,12 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
     let mut rows = Vec::new();
     let mut add = |section: &str, label: &str, amount: Option<i64>, source: &str, status: &str| {
         let date = dates.get(source);
-        let status = if amount.is_none() || date.is_none() {
+        let status = if amount.is_none()
+            || date.is_none()
+            || (status == "試算"
+                && ((section == tax && income_pending)
+                    || (section == reference && consumption_pending)))
+        {
             "要確認"
         } else {
             status
@@ -541,11 +558,11 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
         "S22",
         "試算",
     );
-    let tax = "税額・源泉・予定納税";
     for (label, value) in [
         ("課税所得", fields.map(|e| e.taxable_income)),
         ("所得税額", fields.map(|e| e.income_tax_before_surtax)),
         ("復興特別所得税", fields.map(|e| e.reconstruction_surtax)),
+        ("防衛特別所得税", fields.map(|e| e.defense_surtax)),
         ("所得税等合計", fields.map(|e| e.income_tax_total)),
         ("源泉徴収税額", fields.map(|e| e.withholding_credit)),
         (
@@ -553,6 +570,9 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
             fields.map(|e| e.income_tax_assessment_before_prepayment),
         ),
     ] {
+        if label == "防衛特別所得税" && !defense {
+            continue;
+        }
         add(tax, label, value, "S22", "試算")
     }
     add(tax, "予定納税額（通知書で確認）", None, "S21", "要確認");
@@ -571,7 +591,6 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
         "S21",
         "試算",
     );
-    let reference = "参考・消費税方式比較";
     let c = comparison.as_ref();
     add(
         reference,
@@ -620,9 +639,10 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
             "予定納税の納付記録がないため、納付・還付見込みには予定納税を反映していません。".into(),
         )
     }
+    warnings.extend(provisional.iter().map(|p| p.warning()));
     tx.commit()?;
     Ok(
         json!({"year":year,"rulePackId":estimate.as_ref().map(|e|&e.rule_pack_id),
-        "rulePackLocked":estimate.as_ref().map(|e|e.rule_pack_locked),"rows":rows,"warnings":warnings}),
+        "rulePackLocked":estimate.as_ref().map(|e|e.rule_pack_locked),"rows":rows,"warnings":warnings,"provisional":provisional}),
     )
 }

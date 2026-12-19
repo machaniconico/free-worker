@@ -1369,20 +1369,16 @@ pub fn dispatch(
         // ---- Tax Report ----
 
         ("GET", ["tax-sim", "invoice"]) => wrap(required_rules_year(&query).and_then(|year| {
-            let business_class = query.get("businessClass").map(|raw| {
-                raw.parse::<u8>().map_err(|_| CoreError::validation("businessClass は1〜6の整数で指定してください"))
-            }).transpose()?;
-            let profile_id = query.get("profileId").map(|raw| {
-                parse_id(raw).ok_or_else(|| CoreError::validation("profileId は正の整数で指定してください"))
-            }).transpose()?;
-            let became_taxable_via_invoice = query.get("becameTaxableViaInvoice").map(|raw| {
-                raw.parse::<bool>().map_err(|_| CoreError::validation("becameTaxableViaInvoice は true または false を指定してください"))
-            }).transpose()?;
-            let base_period_taxable_sales = query.get("basePeriodTaxableSales").map(|raw| {
-                raw.parse::<i64>().map_err(|_| CoreError::validation("基準期間の課税売上高は整数で指定してください"))
-            }).transpose()?;
-            invoice_tax_sim::compare(conn, year, InvoiceOptions { business_class, profile_id, base_period_taxable_sales, became_taxable_via_invoice })
+            invoice_tax_sim::compare(conn, year, invoice_options(&query)?)
         })),
+        ("GET", ["tax-sim", "year-transition"]) => wrap((|| {
+            let from = query.get("fromYear").map(|raw| {
+                parse_year_query(Some(raw)).ok().flatten().filter(|y| (2000..=2099).contains(y))
+                    .ok_or_else(|| CoreError::validation_coded("invalid_from_year", "fromYear は2000〜2099の4桁で指定してください"))
+            }).transpose()?;
+            invoice_tax_sim::year_transition(conn, from, invoice_options(&query)?,
+                period_sales(query.get("fromBasePeriodTaxableSales"))?)
+        })()),
 
         ("GET", ["salary-withholding-slips"]) => wrap(rules_year(&query).and_then(|year| sidejob_payroll::list_slips(conn, year))),
         ("POST", ["salary-withholding-slips"]) => wrap_created(sidejob_payroll::save_slip(conn, None, body_val, ACTOR)),
@@ -1966,6 +1962,24 @@ fn parse_body<T: for<'de> Deserialize<'de>>(val: Value) -> Result<T, ApiResponse
     let target = if val.is_null() { json!({}) } else { val };
     serde_json::from_value(target)
         .map_err(|e| ApiResponse::err(400, "invalid_payload", Some(e.to_string())))
+}
+
+fn period_sales(value: Option<&String>) -> Result<Option<i64>, CoreError> {
+    value.map(|raw| raw.parse::<i64>().map_err(|_| CoreError::validation("基準期間の課税売上高は整数で指定してください"))).transpose()
+}
+
+fn invoice_options(query: &HashMap<String, String>) -> Result<InvoiceOptions, CoreError> {
+    let business_class = query.get("businessClass").map(|raw| {
+        raw.parse::<u8>().map_err(|_| CoreError::validation("businessClass は1〜6の整数で指定してください"))
+    }).transpose()?;
+    let profile_id = query.get("profileId").map(|raw| {
+        parse_id(raw).ok_or_else(|| CoreError::validation("profileId は正の整数で指定してください"))
+    }).transpose()?;
+    let became_taxable_via_invoice = query.get("becameTaxableViaInvoice").map(|raw| {
+        raw.parse::<bool>().map_err(|_| CoreError::validation("becameTaxableViaInvoice は true または false を指定してください"))
+    }).transpose()?;
+    let base_period_taxable_sales = period_sales(query.get("basePeriodTaxableSales"))?;
+    Ok(InvoiceOptions { business_class, profile_id, base_period_taxable_sales, became_taxable_via_invoice })
 }
 
 fn parse_year_query(val: Option<&String>) -> Result<Option<i32>, ()> {

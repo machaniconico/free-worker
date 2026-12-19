@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
+use serde_json::{json, Value};
 
 use crate::error::{CoreError, CoreResult};
 use crate::rules::calendar::SIMPLIFIED_ELECTION_GUIDANCE;
 use crate::rules::loader::{list_packs, load_pack_rules};
-use crate::rules::resolver::resolve_rules;
+use crate::rules::resolver::{resolve_rules, resolve_rules_on, ProvisionalView};
 use crate::rules::schema::{valid_year, ConsumptionSpecial, ConsumptionTaxRules, RulesV1};
 use crate::services::apportionment::{raw_expense_tax, yen_total};
 use crate::services::profile::{get_profile, list_profiles, BusinessProfile};
@@ -18,7 +19,7 @@ use crate::util::money::{
 const NATIONAL_SHARE_BPS: i64 = 7800;
 const INVOICE_SYSTEM_START: &str = "2023-10-01";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct InvoiceOptions {
     pub business_class: Option<u8>,
     pub profile_id: Option<i64>,
@@ -98,14 +99,20 @@ pub struct InvoiceComparison {
     pub disclaimer: &'static str,
 }
 
-struct TaxRules {
+pub(super) struct TaxRules {
     pack_id: String,
     source: String,
-    rules: ConsumptionTaxRules,
+    pub(super) rules: RulesV1,
+    pub(super) provisional: Vec<ProvisionalView>,
 }
 
-fn resolve_consumption_rules(conn: &Connection, year: i32) -> CoreResult<TaxRules> {
-    match resolve_rules(conn, year) {
+fn resolve_consumption_rules(conn: &Connection, year: i32, annual: bool) -> CoreResult<TaxRules> {
+    let resolved = if annual {
+        resolve_rules_on(conn, year, &format!("{year}-12-31"))
+    } else {
+        resolve_rules(conn, year)
+    };
+    match resolved {
         Ok(resolved) => {
             let rules: RulesV1 = serde_json::from_value(resolved.rules)?;
             let source = if resolved.snapshot_id.is_some() {
@@ -116,10 +123,11 @@ fn resolve_consumption_rules(conn: &Connection, year: i32) -> CoreResult<TaxRule
             Ok(TaxRules {
                 pack_id: resolved.pack.pack_id,
                 source,
-                rules: rules.consumption_tax,
+                provisional: resolved.provisional,
+                rules,
             })
         }
-        Err(error @ CoreError::NotFound(_)) if year >= 2023 => {
+        Err(error @ CoreError::NotFound(_)) if annual || year >= 2023 => {
             let locked: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM fiscal_year_snapshots WHERE fiscal_year = ?1 AND locked = 1)",
                 [year], |row| row.get(0),
@@ -136,7 +144,8 @@ fn resolve_consumption_rules(conn: &Connection, year: i32) -> CoreResult<TaxRule
             Ok(TaxRules {
                 pack_id: latest.pack_id,
                 source: "projected".into(),
-                rules: rules.consumption_tax,
+                provisional: Vec::new(),
+                rules,
             })
         }
         Err(error) => Err(error),
@@ -168,13 +177,20 @@ struct Warnings {
 }
 
 struct TaxPeriod {
+    data_start: String,
+    data_end: String,
     year_start: String,
     next_year: String,
     taxable_from: String,
 }
 
 impl TaxPeriod {
-    fn resolve(year: i32, registration: Option<&str>, became_taxable: Option<bool>) -> Self {
+    fn resolve(
+        data_year: i32,
+        year: i32,
+        registration: Option<&str>,
+        became_taxable: Option<bool>,
+    ) -> Self {
         let year_start = format!("{year}-01-01");
         let next_year = format!("{}-01-01", year + 1);
         let taxable_from = match registration {
@@ -188,10 +204,22 @@ impl TaxPeriod {
             _ => year_start.clone(),
         };
         Self {
+            data_start: format!("{data_year}-01"),
+            data_end: format!("{}-01", data_year + 1),
             year_start,
             next_year,
             taxable_from,
         }
+    }
+
+    fn redated(&self, date: &str) -> String {
+        // Moving a leap day to the following year always lands in a common year.
+        let suffix = if &date[4..] == "-02-29" {
+            "-02-28"
+        } else {
+            &date[4..]
+        };
+        format!("{}{suffix}", &self.year_start[..4])
     }
 
     fn ledger_date(&self, value: &str, warnings: &mut Warnings) -> Option<String> {
@@ -208,7 +236,12 @@ impl TaxPeriod {
             warnings.missing_date = true;
             return None;
         }
-        if legacy_month && date < self.taxable_from && self.taxable_from.starts_with(value) {
+        let date = if self.data_start[..4] == self.year_start[..4] {
+            date
+        } else {
+            self.redated(&date)
+        };
+        if legacy_month && date < self.taxable_from && self.taxable_from.starts_with(&date[..7]) {
             warnings.ambiguous_registration_month = true;
         }
         (date >= self.taxable_from && date < self.next_year).then_some(date)
@@ -234,7 +267,7 @@ fn sales_amounts(
          FROM orders o WHERE o.ordered_at >= ?1 AND o.ordered_at < ?2
            AND o.payment_status <> 'cancelled' AND o.refund_status <> 'refunded' ORDER BY o.id",
     )?;
-    let mut rows = stmt.query(params![&period.year_start[..7], &period.next_year[..7]])?;
+    let mut rows = stmt.query(params![&period.data_start, &period.data_end])?;
     let mut gross = GrossSales::default();
     while let Some(row) = rows.next()? {
         let dated: String = row.get(0)?;
@@ -397,6 +430,7 @@ struct Credits {
 }
 
 struct PurchaseRow {
+    id: i64,
     date: String,
     vendor: Option<String>,
     invoice_number: Option<String>,
@@ -498,25 +532,38 @@ fn purchase_credits(
 ) -> CoreResult<Credits> {
     let mut stmt = conn.prepare(
         "SELECT spent_at, vendor, supplier_invoice_no, invoice_status, amount_tax_included, tax_amount,
-                tax_rate_bps, business_use_ratio_bps
+                tax_rate_bps, business_use_ratio_bps, id
          FROM expenses WHERE spent_at >= ?1 AND spent_at < ?2 ORDER BY spent_at, id",
     )?;
-    let purchases = stmt.query_map(
-        params![&period.year_start[..7], &period.next_year[..7]],
-        |row| {
-            Ok(PurchaseRow {
-                date: row.get(0)?,
-                vendor: row.get(1)?,
-                invoice_number: row.get(2)?,
-                status: row.get(3)?,
-                gross: row.get(4)?,
-                tax: row.get(5)?,
-                rate_bps: row.get(6)?,
-                business_use_bps: row.get(7)?,
-            })
-        },
-    )?;
-    let purchases = purchases.collect::<Result<Vec<_>, _>>()?;
+    let purchases = stmt.query_map(params![&period.data_start, &period.data_end], |row| {
+        Ok(PurchaseRow {
+            id: row.get(8)?,
+            date: row.get(0)?,
+            vendor: row.get(1)?,
+            invoice_number: row.get(2)?,
+            status: row.get(3)?,
+            gross: row.get(4)?,
+            tax: row.get(5)?,
+            rate_bps: row.get(6)?,
+            business_use_bps: row.get(7)?,
+        })
+    })?;
+    let mut purchases = purchases.collect::<Result<Vec<_>, _>>()?;
+    if period.data_start[..4] != period.year_start[..4] {
+        // Match ORDER BY spent_at, id after redating, even when Feb 28/29 coalesce.
+        purchases.sort_by_cached_key(|p| {
+            let date = match p.date.get(..10) {
+                Some(day) if validate_exact_iso_date(day).is_ok() => {
+                    let mut date = period.redated(day);
+                    date.push_str(&p.date[10..]);
+                    date
+                }
+                None if p.date.len() == 7 && p.date.is_char_boundary(4) => period.redated(&p.date),
+                _ => p.date.clone(),
+            };
+            (date, p.id)
+        });
+    }
     let mut registrations = BTreeMap::new();
     if cap.is_some() {
         for purchase in &purchases {
@@ -728,6 +775,15 @@ pub fn compare(
     options: InvoiceOptions,
 ) -> CoreResult<InvoiceComparison> {
     valid_year(year)?;
+    validate_options(&options)?;
+    let tx = conn.transaction()?;
+    let tax = resolve_consumption_rules(&tx, year, false)?;
+    let result = compare_in_tx(&tx, year, year, options, &tax)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn validate_options(options: &InvoiceOptions) -> CoreResult<()> {
     if options
         .business_class
         .is_some_and(|kind| !(1..=6).contains(&kind))
@@ -744,26 +800,35 @@ pub fn compare(
             "基準期間の課税売上高は0円以上で指定してください",
         ));
     }
-    let tx = conn.transaction()?;
-    let result = compare_in_tx(&tx, year, options)?;
-    tx.commit()?;
-    Ok(result)
+    Ok(())
 }
 
-pub(crate) fn compare_in_tx(
+pub(super) fn annual_comparison(
     conn: &Connection,
     year: i32,
+) -> CoreResult<(InvoiceComparison, TaxRules)> {
+    let tax = resolve_consumption_rules(conn, year, true)?;
+    let comparison = compare_in_tx(conn, year, year, InvoiceOptions::default(), &tax)?;
+    Ok((comparison, tax))
+}
+
+fn compare_in_tx(
+    conn: &Connection,
+    data_year: i32,
+    year: i32,
     options: InvoiceOptions,
+    tax: &TaxRules,
 ) -> CoreResult<InvoiceComparison> {
-    let TaxRules {
-        pack_id,
-        source,
-        rules,
-    } = resolve_consumption_rules(conn, year)?;
+    let rules = &tax.rules.consumption_tax;
     let profile = select_profile(conn, options.profile_id)?;
     let profile = profile.as_ref();
     let registration = profile.and_then(|profile| profile.tax.invoice_registered_on.as_deref());
-    let period = TaxPeriod::resolve(year, registration, options.became_taxable_via_invoice);
+    let period = TaxPeriod::resolve(
+        data_year,
+        year,
+        registration,
+        options.became_taxable_via_invoice,
+    );
     let business_class = options.business_class.or_else(|| {
         profile
             .and_then(|profile| profile.tax.simplified_business_class)
@@ -777,9 +842,9 @@ pub(crate) fn compare_in_tx(
             .filter(|&amount| amount > 0)
     });
     let mut flags = Warnings::default();
-    let sales = sales_amounts(conn, &period, &rules, &mut flags)?;
-    let cap = supplier_cap(&rules, &period.year_start);
-    let credits = purchase_credits(conn, &period, &rules, cap, &mut flags)?;
+    let sales = sales_amounts(conn, &period, rules, &mut flags)?;
+    let cap = supplier_cap(rules, &period.year_start);
+    let credits = purchase_credits(conn, &period, rules, cap, &mut flags)?;
     let qualified_credit =
         credits.qualified_business_tax * i128::from(NATIONAL_SHARE_BPS) / BPS_DENOM;
     let pre_invoice_credit: i128 = credits
@@ -798,7 +863,7 @@ pub(crate) fn compare_in_tx(
         )?)?,
     };
     let simplified = simplified(
-        &rules,
+        rules,
         sales.national_output_tax,
         business_class,
         base_period_taxable_sales,
@@ -833,7 +898,7 @@ pub(crate) fn compare_in_tx(
             })
         })
         .collect::<CoreResult<Vec<_>>>()?;
-    let projected = source == "projected";
+    let projected = tax.source == "projected";
     let mut warnings = Vec::new();
     if projected {
         warnings.push(
@@ -869,11 +934,112 @@ pub(crate) fn compare_in_tx(
         warnings.push("税込金額と税額の符号や金額が整合しない仕入れを控除計算から外しています。");
     }
     Ok(InvoiceComparison {
-        year, rule_pack_id: pack_id.clone(), rule_source: source,
-        projected_rule_source: projected.then_some(pack_id), taxable_from: period.taxable_from,
+        year, rule_pack_id: tax.pack_id.clone(), rule_source: tax.source.clone(),
+        projected_rule_source: projected.then(|| tax.pack_id.clone()), taxable_from: period.taxable_from,
         business_class, base_period_taxable_sales, supplier_cap_yen: cap,
         cap_undetermined: flags.cap_undetermined, gross_derivation_warning: flags.gross_derived,
         sales, general, simplified, two_tenths, three_tenths, transition_credits, warnings,
         disclaimer: "登録された取引とルールパックに基づく試算です。実際の申告では適用要件と帳簿・請求書を確認してください。",
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MethodEstimate {
+    potentially_eligible: bool,
+    total_tax: Option<i64>,
+}
+
+impl InvoiceComparison {
+    fn estimates(&self) -> [MethodEstimate; 4] {
+        let estimate = |m: &ComparedMethod| MethodEstimate {
+            potentially_eligible: m.potentially_eligible,
+            total_tax: m.amount.as_ref().map(|a| a.total_tax),
+        };
+        [
+            MethodEstimate {
+                potentially_eligible: true,
+                total_tax: Some(self.general.amount.total_tax),
+            },
+            estimate(&self.simplified),
+            estimate(&self.two_tenths),
+            estimate(&self.three_tenths),
+        ]
+    }
+}
+
+pub(crate) fn year_transition(
+    conn: &mut Connection,
+    from_year: Option<i32>,
+    options: InvoiceOptions,
+    from_sales: Option<i64>,
+) -> CoreResult<Value> {
+    let tx = conn.transaction()?;
+    let from = match from_year {
+        Some(year) => year,
+        None => list_packs(&tx, None)?
+            .into_iter()
+            .filter(|p| p.is_active)
+            .map(|p| p.fiscal_year - 1)
+            .max()
+            .filter(|y| (2000..=2099).contains(y))
+            .ok_or_else(|| CoreError::not_found("ルールパックが未収録です"))?,
+    };
+    let to = from + 1;
+    let current_options = InvoiceOptions {
+        base_period_taxable_sales: from_sales,
+        ..options
+    };
+    validate_options(&options)?;
+    validate_options(&current_options)?;
+    let current = compare_in_tx(
+        &tx,
+        from,
+        from,
+        current_options,
+        &resolve_consumption_rules(&tx, from, true)?,
+    )?;
+    let mut tax = resolve_consumption_rules(&tx, to, true)?;
+    let projected = compare_in_tx(&tx, from, to, options, &tax)?;
+    tx.commit()?;
+
+    let mut methods = Vec::new();
+    let mut lowest = None;
+    for ((method, before), after) in ["general", "simplified", "two_tenths", "three_tenths"]
+        .into_iter()
+        .zip(current.estimates())
+        .zip(projected.estimates())
+    {
+        let delta = after
+            .total_tax
+            .zip(before.total_tax)
+            .map(|(a, b)| yen_total(i128::from(a) - i128::from(b)))
+            .transpose()?;
+        if let Some(amount) = after.total_tax.filter(|_| after.potentially_eligible) {
+            if lowest.is_none_or(|(_, best)| amount < best) {
+                lowest = Some((method, amount));
+            }
+        }
+        methods.push(json!({"method":method,"from":before,"to":after,"deltaTotalTax":delta}));
+    }
+    let range = format!("{from}-01-01")..=format!("{to}-12-31");
+    tax.rules.transitions.retain(|t| range.contains(&t.date));
+    tax.rules.transitions.sort_by(|a, b| a.date.cmp(&b.date));
+    let mut warnings = vec![format!(
+        "{from}年の実績を{to}年の日付に読み替えた試算です。{to}年の実際の取引とは異なります。"
+    )];
+    warnings.extend(projected.warnings.iter().map(|w| w.to_string()));
+    warnings.extend(tax.provisional.iter().map(ProvisionalView::warning));
+    Ok(json!({
+        "fromYear":from, "toYear":to, "current":current, "projected":projected,
+        "methods":methods, "lowestEstimate":lowest.map(|(method,total)| json!({"method":method,"totalTax":total})),
+        "simplifiedElection":{
+            "appliesToYear":to, "principleDueDate":format!("{from}-12-31"),
+            "principle":"簡易課税制度選択届出書は原則として適用年分の前年12月31日までに提出します。",
+            "transitionalGuidance":SIMPLIFIED_ELECTION_GUIDANCE,
+            "sourceId":"S17","basis":"guidance","requiresConfirmation":true
+        },
+        "transitions":tax.rules.transitions,"provisional":tax.provisional,
+        "warnings":warnings,"disclaimer":projected.disclaimer
+    }))
 }

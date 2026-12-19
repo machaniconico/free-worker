@@ -10,12 +10,13 @@ use crate::audit::write_audit;
 use crate::error::{CoreError, CoreResult};
 
 use super::canonical::{canonical_json, pack_sha256};
-use super::schema::{valid_key, valid_year, RulePackV1};
+use super::schema::{is_source, valid_key, valid_year, ProvisionalItem, RulePackV1};
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const BUNDLED: &[&str] = &[
     include_str!("../../rules/jp-sole-2025-v1.json"),
     include_str!("../../rules/jp-sole-2026-v1.json"),
+    include_str!("../../rules/jp-sole-2027-v1.json"),
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +95,45 @@ pub(super) fn active_pack(conn: &Connection, year: i32) -> CoreResult<PackMeta> 
 }
 
 pub fn validate_pack(value: &Value) -> CoreResult<RulePackV1> {
+    if let Some(raw) = value.get("provisional") {
+        let invalid = || CoreError::validation("provisional が無効です");
+        let items = raw
+            .as_array()
+            .filter(|a| a.len() <= 32)
+            .ok_or_else(invalid)?;
+        let mut paths = std::collections::BTreeSet::new();
+        for raw in items {
+            if !raw.is_object() {
+                return Err(invalid());
+            }
+            let item: ProvisionalItem =
+                serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            if !(1..=250).contains(&item.path.chars().count())
+                || item
+                    .path
+                    .split('.')
+                    .try_fold(&value["rules"], |node, key| {
+                        node.as_object()?.get(key).filter(|_| !key.is_empty())
+                    })
+                    .is_none()
+                || !paths.insert(item.path)
+                || !(1..=200).contains(&item.reason.trim().chars().count())
+                || !matches!(
+                    item.basis.as_str(),
+                    "carry_forward" | "pending_legislation" | "unpublished" | "unverified"
+                )
+                || raw
+                    .get("sourceId")
+                    .is_some_and(|v| !v.as_str().is_some_and(is_source))
+                || raw.get("reviewAfter").is_some_and(|v| {
+                    !v.as_str()
+                        .is_some_and(|s| crate::util::dates::validate_exact_iso_date(s).is_ok())
+                })
+            {
+                return Err(invalid());
+            }
+        }
+    }
     let pack = serde_json::from_value::<RulePackV1>(value.clone())?;
     if pack.sha256 != pack_sha256(value)? {
         return Err(CoreError::validation_coded(
@@ -106,6 +146,13 @@ pub fn validate_pack(value: &Value) -> CoreResult<RulePackV1> {
 }
 
 pub(crate) fn load_pack_rules(conn: &Connection, meta: &PackMeta) -> CoreResult<Value> {
+    Ok(load_pack(conn, meta)?.0)
+}
+
+pub(super) fn load_pack(
+    conn: &Connection,
+    meta: &PackMeta,
+) -> CoreResult<(Value, Vec<ProvisionalItem>)> {
     let raw = stored_pack(conn, &meta.pack_id)?;
     let value: Value = serde_json::from_str(&raw)?;
     let pack = validate_pack(&value)?;
@@ -117,7 +164,7 @@ pub(crate) fn load_pack_rules(conn: &Connection, meta: &PackMeta) -> CoreResult<
             "保存されたルールパックのメタデータが一致しません".into(),
         ));
     }
-    Ok(value["rules"].clone())
+    Ok((value["rules"].clone(), pack.provisional))
 }
 
 fn stored_pack(conn: &Connection, id: &str) -> CoreResult<String> {
@@ -146,7 +193,7 @@ pub fn seed_bundled_packs(conn: &mut Connection) -> CoreResult<()> {
     Ok(())
 }
 
-fn has_active_pack(conn: &Connection, year: i32) -> CoreResult<bool> {
+pub(crate) fn has_active_pack(conn: &Connection, year: i32) -> CoreResult<bool> {
     match active_pack(conn, year) {
         Ok(_) => Ok(true),
         Err(CoreError::NotFound(_)) => Ok(false),
