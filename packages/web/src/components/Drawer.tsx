@@ -74,6 +74,7 @@ export function EntryDrawer<T>({ kind, editing, value, restore, save, next, chil
   const [key, setKey] = useState<string>(() => crypto.randomUUID());
   const serialized = JSON.stringify(value);
   const baseline = useRef(serialized);
+  const restored = useRef<string | null>();
   const hasWritten = useRef(false);
   const dirty = baseline.current !== serialized;
   const blocker = useBlocker(dirty || busy);
@@ -88,6 +89,15 @@ export function EntryDrawer<T>({ kind, editing, value, restore, save, next, chil
     }).catch(e => { if (active) setError('下書きを取得できません。' + toJapaneseError(e)); });
     return () => { active = false; };
   }, [store]);
+
+  useEffect(() => {
+    // Capture the rendered form after restore, since the stored JSON may use a different field order.
+    if (restored.current === null) restored.current = serialized;
+    else if (restored.current !== undefined && restored.current !== serialized) {
+      restored.current = undefined;
+      setKey(crypto.randomUUID());
+    }
+  }, [recovery, serialized]);
 
   useEffect(() => {
     if (!store || !ready || recovery || busy || (!dirty && !hasWritten.current)) return;
@@ -131,6 +141,7 @@ export function EntryDrawer<T>({ kind, editing, value, restore, save, next, chil
     if (!again) return onClose();
     const fresh = next();
     baseline.current = JSON.stringify(fresh);
+    restored.current = undefined;
     restore(fresh);
     setKey(crypto.randomUUID());
     hasWritten.current = false;
@@ -143,6 +154,7 @@ export function EntryDrawer<T>({ kind, editing, value, restore, save, next, chil
       <span>保存済みの下書きがあります。</span>
       <button className="btn primary" disabled={busy} onClick={() => {
         baseline.current = '';
+        restored.current = null;
         restore(recovery.form);
         setKey(recovery.idempotencyKey);
         setRecovery(undefined);

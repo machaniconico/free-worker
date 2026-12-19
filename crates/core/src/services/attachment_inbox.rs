@@ -106,12 +106,11 @@ pub fn import_files(
         } else {
             match attachments::store_file(c, dir, path, date, None, actor) {
                 Ok((_, Some(item))) => item,
-                Ok((_, None)) => return Err(CoreError::Internal("missing inbox result".into())),
                 Err(CoreError::Io(_)) => json!({"outcome":"rejected","reason":"unreadable"}),
                 Err(CoreError::Validation { code, .. } | CoreError::Conflict { code, .. }) => {
                     json!({"outcome":"rejected","reason":code})
                 }
-                Err(_) => json!({"outcome":"rejected","reason":"store_failed"}),
+                Ok((_, None)) | Err(_) => json!({"outcome":"rejected","reason":"store_failed"}),
             }
         };
         item["index"] = json!(index);

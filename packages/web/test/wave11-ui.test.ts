@@ -1,4 +1,10 @@
 import * as React from 'react';
+import * as Router from 'react-router-dom';
+import * as agenda from '../src/lib/agenda.js';
+import { EntryDrawer } from '../src/components/Drawer.js';
+import { FilingForm } from '../src/pages/AttachmentInboxView.js';
+import { DashboardPage } from '../src/pages/DashboardPage.js';
+import { Promotions } from '../src/pages/ExpensesPage.js';
 import { api } from '../src/api.js';
 import { accountToForm, exclusionRequest, type BankAccount, type ClassificationRule } from '../src/lib/wave11.js';
 import { ExportView } from '../src/pages/AccountingExportPage.js';
@@ -27,6 +33,8 @@ import {
 import { buildExtraRoutes, findWorkspace } from '../src/lib/workspaces.js';
 import { BankReconciliationPage } from '../src/pages/BankReconciliationPage.js';
 import { PackV2, TaxFilingSheetPanel } from '../src/pages/TaxFilingSheetPanel.js';
+
+vi.mock('react-router-dom', async importOriginal => ({ ...await importOriginal<typeof Router>() }));
 
 const today = '2026-03-01';
 const bankPath = '/work/sales/reconciliation';
@@ -486,7 +494,7 @@ function panel(render: () => React.ReactElement) {
   const pending: (() => void)[] = [];
   vi.spyOn(React, 'useState').mockImplementation((initial?: unknown) => {
     const i = index++;
-    if (!(i in slots)) slots[i] = initial;
+    if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
     return [slots[i], (value: unknown) => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
   });
   vi.spyOn(React, 'useRef').mockImplementation((initial: unknown) => {
@@ -803,5 +811,93 @@ describe('Wave 11 の操作と非同期応答', () => {
     expect(save).toHaveBeenLastCalledWith('/api/accounting-export/batches/15/csv', 'synthetic.csv');
     expect(view().html()).toContain('2伝票を出力しました');
     expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Wave 12/13 の連続入力と画面切替', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it.each([false, true])('仕分け開始時に一度だけフォーカスし、金額エラーは本文だけを表示する（初期busy %s）', initialBusy => {
+    vi.useFakeTimers();
+    const item = { id: 1, originalFilename: 'synthetic.txt', candidates: { dates: [], amounts: [] } };
+    let busy = initialBusy;
+    const focus = vi.fn();
+    const view = panel(() => {
+      const form = FilingForm({ item, busy, resolve: noop });
+      const fields = form.props.children[0];
+      const select = fields.props.children[0].props.children[1];
+      expect(select.type).toBe('select');
+      select.ref.current = { focus };
+      return form;
+    });
+    view();
+    expect(focus).toHaveBeenCalledTimes(initialBusy ? 0 : 1);
+    busy = false;
+    view().byType('form')[0].onSubmit({ preventDefault: noop });
+    expect(view().byType('p')[0].children).toBe('税込金額は0以上の整数で入力してください。');
+    busy = true;
+    view();
+    busy = false;
+    view();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it.each([false, true])('復元した下書きは編集時だけ送信キーを更新する（編集 %s）', async edited => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: { invoke: noop } });
+    vi.spyOn(Router, 'useBlocker').mockReturnValue({ state: 'unblocked', location: undefined, proceed: undefined, reset: undefined });
+    const payload = { form: { amount: '100' }, idempotencyKey: 'original' };
+    vi.spyOn(api, 'get').mockResolvedValue({ items: [{ targetId: null, version: 1, payload }] });
+    const put = vi.spyOn(api, 'put').mockResolvedValue({ version: 2 });
+    const save = vi.fn(async (_key: string) => false);
+    let value = { amount: '' };
+    const view = panel(() => EntryDrawer({
+      kind: 'expense', editing: false, title: '合成経費', children: null, onClose: noop,
+      value, restore: form => { value = form; }, save, next: () => ({ amount: '' }),
+    }));
+    view();
+    await settle();
+    view().find('復元する').onClick();
+    view();
+    expect(value).toEqual(payload.form);
+    if (edited) value = { amount: '200' };
+    const submit = async () => {
+      view().byType('form')[0].onSubmit({ preventDefault: noop, nativeEvent: {} });
+      await settle();
+    };
+    await submit();
+    const key = save.mock.calls[0][0];
+    if (edited) expect(key).not.toBe(payload.idempotencyKey);
+    else expect(key).toBe(payload.idempotencyKey);
+    expect(put).toHaveBeenCalledWith('/api/drafts/expense/new', { baseVersion: 1, payload: { form: value, idempotencyKey: key } });
+    await submit();
+    expect(save.mock.calls[1][0]).toBe(key);
+  });
+
+  it('対象月を変更しても売掛区分と注文IDを保持する', () => {
+    const prev = new URLSearchParams('month=2026-04&bucket=90%2B&orderId=7');
+    const update = vi.fn();
+    vi.spyOn(Router, 'useSearchParams').mockReturnValue([prev, update]);
+    vi.spyOn(agenda, 'useAgendaFocus').mockImplementation(noop);
+    vi.spyOn(api, 'get').mockResolvedValue([]);
+    panel(DashboardPage)().byType('input')[0].onChange({ target: { value: '2026-05' } });
+    const next = update.mock.calls[0][0](prev);
+    expect(Object.fromEntries(next)).toEqual({ month: '2026-05', bucket: '90+', orderId: '7' });
+    expect(prev.get('month')).toBe('2026-04');
+  });
+
+  it('昇格候補を切り替えると経費IDごとに償却方法のフォームを作り直す', async () => {
+    const candidates = [{ expenseId: 7, defaultMethod: 'straight_line' }, { expenseId: 8, defaultMethod: 'lump_sum_3y' }];
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ candidates })
+      .mockResolvedValueOnce({ candidate: candidates[0] }).mockResolvedValueOnce({ candidate: candidates[1] });
+    const view = panel(() => Promotions({ year: '2026', revision: 0, changed: noop }));
+    view();
+    await settle();
+    for (const [index, candidate] of candidates.entries()) {
+      view().byType('button')[index].onClick();
+      await settle();
+      expect(view().keyFor('candidate')).toBe(String(candidate.expenseId));
+    }
   });
 });

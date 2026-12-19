@@ -745,7 +745,7 @@ export function Sources({ data }: { data: Guidance }) {
   return <p className="muted">出典 {data.sourceIds.join('・')}　確認日 {data.sourcesCheckedOn}<br />{data.disclaimer}</p>;
 }
 
-function Promotions({ year, revision, changed }: { year: string; revision: number; changed: () => void }) {
+export function Promotions({ year, revision, changed }: { year: string; revision: number; changed: () => void }) {
   const [list, setList] = useState<Guidance & { candidates: Candidate[] }>();
   const [preview, setPreview] = useState<Preview>();
   const [busy, setBusy] = useState(false);
@@ -779,7 +779,7 @@ function Promotions({ year, revision, changed }: { year: string; revision: numbe
     </>)}
     {preview && <Drawer open title="固定資産への昇格" onClose={()=>{ if (!busy) setPreview(undefined); }}>
       <Sources data={preview} />
-      {preview.candidate ? <PromotionForm candidate={preview.candidate} busy={busy} save={async body=>{
+      {preview.candidate ? <PromotionForm key={preview.candidate.expenseId} candidate={preview.candidate} busy={busy} save={async body=>{
         setBusy(true);
         try {
           await api.post(promotionPath(preview.candidate!.expenseId), body);

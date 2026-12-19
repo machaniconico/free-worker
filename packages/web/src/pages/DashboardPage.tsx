@@ -128,7 +128,11 @@ export function DashboardPage() {
         </div>
         <label className="field u-margin-0">
           <span className="u-width-auto">対象月</span>
-          <input type="month" value={month} onChange={(e) => setParams({ month: e.target.value })} />
+          <input type="month" value={month} onChange={(e) => setParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.set('month', e.target.value);
+            return next;
+          })} />
         </label>
       </div>
 

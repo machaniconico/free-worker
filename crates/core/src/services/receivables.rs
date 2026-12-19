@@ -608,9 +608,9 @@ pub(super) fn backup_events(conn: &Connection, id: i64, actor: &str) -> CoreResu
 // Refund events replace the cumulative balance. Attribute only its change to each day.
 pub(super) fn cash_refund_changes(c: &Connection, from: &str, to: &str) -> CoreResult<Vec<(String,i128)>> {
     let mut stmt = c.prepare("SELECT order_id,effective_on,status,claim_reduction,cash_refund,legacy
-        FROM order_receivable_events WHERE kind='refund' AND effective_on<=?1
+        FROM order_receivable_events WHERE kind='refund' AND effective_on<?1
         ORDER BY order_id,effective_on,id")?;
-    let mut rows = stmt.query([to])?;
+    let mut rows = stmt.query([format!("{to}~")])?;
     let mut changes = Vec::new();
     let mut previous = None;
     while let Some(row) = rows.next()? {

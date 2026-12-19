@@ -378,3 +378,32 @@ fn subcontract_warns_about_asset_fee_and_payroll_expenses_but_rejects_linking() 
     let locked = request(&mut c, "PUT", &path, json!({"expenseId":null}), 409);
     assert_eq!(locked["error"], "period_locked");
 }
+
+#[test]
+fn cashflow_history_includes_timestamped_refund_on_cutoff_day() {
+    let mut c = bootstrap_in_memory(true).unwrap();
+    c.execute(
+        "INSERT INTO orders(order_no,ordered_at,channel,subtotal_tax_included)
+         VALUES(?1,'2026-04-01','direct',1000)",
+        ["Synthetic"],
+    )
+    .unwrap();
+    let order = c.last_insert_rowid();
+    for (date, amount) in [("2026-04-30T15:00:00Z", 300), ("2026-05-01", 500)] {
+        c.execute(
+            "INSERT INTO order_receivable_events(order_id,kind,effective_on,status,cash_refund)
+             VALUES(?1,'refund',?2,'partial',?3)",
+            rusqlite::params![order, date, amount],
+        )
+        .unwrap();
+    }
+    let history = request(
+        &mut c,
+        "GET",
+        "/api/cashflow/history?months=1&asOf=2026-04-30",
+        Value::Null,
+        200,
+    );
+    assert_eq!(history["months"][0]["outflow"], 300);
+    assert_eq!(history["totals"]["net"], -300);
+}

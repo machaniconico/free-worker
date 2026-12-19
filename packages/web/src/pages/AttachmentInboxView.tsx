@@ -107,7 +107,7 @@ async function loadOptions(type: Destination, query: string, year: string): Prom
   return [];
 }
 
-function FilingForm({item, busy, resolve}: {
+export function FilingForm({item, busy, resolve}: {
   item: InboxItem; busy: boolean; resolve: (action: object) => void;
 }) {
   const [type, setType] = useState<Destination>('linkExpense');
@@ -117,6 +117,13 @@ function FilingForm({item, busy, resolve}: {
   const [target, setTarget] = useState('');
   const [options, setOptions] = useState<Option[]>();
   const [error, setError] = useState('');
+  const destination = useRef<HTMLSelectElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (busy || focused.current) return;
+    destination.current?.focus({ preventScroll: true });
+    focused.current = true;
+  }, [busy]);
   const year = type === 'linkDeduction' ? (fields.transactionDate || todayStr()).slice(0, 4) : '';
   useEffect(() => {
     let active = true;
@@ -132,11 +139,11 @@ function FilingForm({item, busy, resolve}: {
   return <form className="filing-form" onSubmit={e => {
     e.preventDefault();
     try { setError(''); resolve(filingAction(type, fields, target, category)); }
-    catch (err) { setError(String(err)); }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   }}>
     <fieldset className="entry-fields filing-fields" disabled={busy}>
       <label className="field field-stack"><span>仕分け先</span>
-        <select value={type} onChange={e => { setType(e.target.value as Destination); setTarget(''); }}>
+        <select ref={destination} value={type} onChange={e => { setType(e.target.value as Destination); setTarget(''); }}>
           {Object.entries(destinations).map(([id, [name]]) => <option key={id} value={id}>{name}</option>)}
         </select>
       </label>
