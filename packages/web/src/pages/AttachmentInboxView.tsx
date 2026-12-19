@@ -20,14 +20,40 @@ export function applyCandidate(fields: Metadata, kind: 'dates' | 'amounts', valu
   return {...fields, [kind === 'dates' ? 'transactionDate' : 'amountTaxIncluded']: value};
 }
 
+type Field = keyof Metadata | 'category' | 'target';
+
+function filingAmountError(type: Destination, raw: string) {
+  if (!/^\d{1,19}$/.test(raw) || BigInt(raw) > 9223372036854775807n) {
+    return '税込金額は0以上の整数で入力してください。';
+  } else if (type === 'createExpense' && parseNonNegativeInt(raw) === null) {
+    return '新規経費の金額が入力上限を超えています。';
+  }
+}
+
+export function filingErrors(type: Destination, fields: Metadata, target: string, category: string) {
+  const errors: Partial<Record<Field, string>> = {};
+  if (type === 'createExpense') {
+    if (!category.trim()) errors.category = '経費カテゴリを入力してください。';
+  } else if (!validId(target)) {
+    errors.target = type === 'linkReceipt' ? '文書IDを正の整数で入力してください。' : '仕分け先を選択してください。';
+  }
+  const date = fields.transactionDate;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+      !new Date(date).toISOString().startsWith(date)) errors.transactionDate = '正しい取引日を入力してください。';
+  const amountError = filingAmountError(type, normalizeNumericInput(fields.amountTaxIncluded));
+  if (amountError) errors.amountTaxIncluded = amountError;
+  if (!fields.counterparty.trim()) errors.counterparty = '取引先を入力してください。';
+  return errors;
+}
+
 export function filingAction(type: Destination, fields: Metadata, target: string, category: string) {
   const [, field, docCategory] = destinations[type];
   const raw = normalizeNumericInput(fields.amountTaxIncluded);
-  if (!/^\d{1,19}$/.test(raw) || BigInt(raw) > 9223372036854775807n) throw Error('税込金額は0以上の整数で入力してください。');
+  const amountError = filingAmountError(type, raw);
+  if (amountError) throw Error(amountError);
   const metadata = {...fields, amountTaxIncluded: BigInt(raw).toString(), docCategory};
   if (type === 'createExpense') {
-    const amount = parseNonNegativeInt(raw);
-    if (amount === null) throw Error('新規経費の金額が入力上限を超えています。');
+    const amount = Number(raw);
     return {type, metadata, expense: {spentAt: fields.transactionDate, vendor: fields.counterparty,
       category, amountTaxIncluded: amount}};
   }
@@ -117,6 +143,19 @@ export function FilingForm({item, busy, resolve}: {
   const [target, setTarget] = useState('');
   const [options, setOptions] = useState<Option[]>();
   const [error, setError] = useState('');
+  const prefix = 'inbox-' + item.id + '-';
+  const form = useRef<HTMLFormElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  const errors = attempt ? filingErrors(type, fields, target, category) : {};
+  function validation(key: Field) {
+    return errors[key] ? { 'aria-invalid': true, 'aria-describedby': prefix + key } : {};
+  }
+  function feedback(key: Field) {
+    return errors[key] && <span className="error" id={prefix + key}>{errors[key]}</span>;
+  }
+  useEffect(() => {
+    if (attempt) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]:enabled')?.focus();
+  }, [attempt]);
   const destination = useRef<HTMLSelectElement>(null);
   const focused = useRef(false);
   useEffect(() => {
@@ -136,10 +175,13 @@ export function FilingForm({item, busy, resolve}: {
     }, 150);
     return () => { active = false; clearTimeout(timer); };
   }, [type, query, year]);
-  return <form className="filing-form" onSubmit={e => {
+  return <form ref={form} noValidate className="filing-form" onSubmit={e => {
     e.preventDefault();
-    try { setError(''); resolve(filingAction(type, fields, target, category)); }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    if (Object.keys(filingErrors(type, fields, target, category)).length) {
+      setAttempt(n => n + 1);
+      return;
+    }
+    resolve(filingAction(type, fields, target, category));
   }}>
     <fieldset className="entry-fields filing-fields" disabled={busy}>
       <label className="field field-stack"><span>仕分け先</span>
@@ -151,12 +193,14 @@ export function FilingForm({item, busy, resolve}: {
         <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="取引先・カテゴリ" />
       </label>}
       {type === 'createExpense' ? <label className="field field-stack"><span>経費カテゴリ</span>
-        <input required value={category} onChange={e => setCategory(e.target.value)} />
+        <input {...validation('category')} required value={category} onChange={e => setCategory(e.target.value)} />
+        {feedback('category')}
       </label> : type === 'linkReceipt' ? <label className="field field-stack"><span>発行済み領収書の文書ID</span>
         <datalist id="issued-receipts">{options?.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</datalist>
-        <input list="issued-receipts" required inputMode="numeric" pattern="[1-9][0-9]*" value={target} onChange={e => setTarget(e.target.value)} />
+        <input {...validation('target')} list="issued-receipts" required inputMode="numeric" pattern="[1-9][0-9]*" value={target} onChange={e => setTarget(e.target.value)} />
+        {feedback('target')}
       </label> : <label className="field field-stack"><span>{destinations[type][0]}を選択 {type === 'linkDeduction' && year + '年'}</span>
-        <select required value={target} disabled={!options} onChange={e => {
+        <select {...validation('target')} required value={target} aria-busy={!options} onChange={e => {
           setTarget(e.target.value);
           const row = options?.find(o => String(o.id) === e.target.value)?.row;
           if (row) setFields({transactionDate: row.spentAt, amountTaxIncluded: row.amountTaxIncluded, counterparty: row.vendor ?? ''});
@@ -164,14 +208,18 @@ export function FilingForm({item, busy, resolve}: {
           <option value="">{!options ? '検索中…' : options.length ? '選択してください' : '対象がありません'}</option>
           {options?.map(o => <option value={o.id} key={o.id}>#{o.id} {o.label}</option>)}
         </select>
+        {feedback('target')}
       </label>}
       <div className="form-grid">
         <label className="field field-stack"><span>取引日</span>
-          <input type="date" required value={fields.transactionDate} onChange={e => setFields({...fields, transactionDate: e.target.value})} />
+          <input {...validation('transactionDate')} type="date" required value={fields.transactionDate} onChange={e => setFields({...fields, transactionDate: e.target.value})} />
+          {feedback('transactionDate')}
         </label>
-        <label className="field field-stack"><span>税込金額（円）</span>
-          <input inputMode="numeric" required value={fields.amountTaxIncluded} onChange={e => setFields({...fields, amountTaxIncluded: e.target.value})} />
-        </label>
+        <div className="field field-stack">
+          <label htmlFor={prefix + 'amount'}>税込金額（円）</label>
+          <input id={prefix + 'amount'} {...validation('amountTaxIncluded')} inputMode="numeric" required value={fields.amountTaxIncluded} onChange={e => setFields({...fields, amountTaxIncluded: e.target.value})} />
+          {errors.amountTaxIncluded && <p className="error u-margin-0" id={prefix + 'amountTaxIncluded'}>{errors.amountTaxIncluded}</p>}
+        </div>
       </div>
       <div className="actions">
         {(['dates', 'amounts'] as const).map(kind => item.candidates[kind].map(c =>
@@ -181,7 +229,8 @@ export function FilingForm({item, busy, resolve}: {
           </button>))}
       </div>
       <label className="field field-stack"><span>取引先</span>
-        <input required maxLength={500} value={fields.counterparty} onChange={e => setFields({...fields, counterparty: e.target.value})} />
+        <input {...validation('counterparty')} required maxLength={500} value={fields.counterparty} onChange={e => setFields({...fields, counterparty: e.target.value})} />
+        {feedback('counterparty')}
       </label>
       {error && <p role="alert" className="error">{error}</p>}
     </fieldset>

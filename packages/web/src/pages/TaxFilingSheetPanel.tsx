@@ -17,7 +17,37 @@ interface SheetRow {
   checkedOn: string | null;
   status: '転記候補' | '試算' | '要確認';
 }
+export interface Provisional {
+  path: string;
+  reason: string;
+  overridden: boolean;
+  reviewAfter: string | null;
+}
+
+export function ProvisionalNotice({items, context}: {items?: Provisional[]; context?: string}) {
+  if (!items?.length) return null;
+  return <section className="u-overflow-wrap-anywhere">
+    <h3>{context} <span className="badge badge-warn">暫定値（要確認）</span></h3>
+    <ul>{items.map(item => <li key={item.path}>
+      <strong>{item.path}</strong>（{item.overridden ? '上書きあり' : '上書きなし'}）<br />
+      {item.reason}<br />
+      再確認の目安　{item.reviewAfter ? item.reviewAfter + ' 以降' : '未設定'}
+    </li>)}</ul>
+  </section>;
+}
+
+export function TaxWarnings({warnings, provisional}: {warnings: string[]; provisional?: Provisional[]}) {
+  // 同じ暫定値の理由は詳細欄に一度だけ表示する。
+  const other = warnings.filter(text => !provisional?.some(item =>
+    text === `要確認: 暫定値を含みます（${item.path}）— ${item.reason}`));
+  return <>
+    {other.length > 0 && <ul>{other.map((text,i) => <li key={i}>{text}</li>)}</ul>}
+    <ProvisionalNotice items={provisional} />
+  </>;
+}
+
 export interface Sheet {
+  provisional?: Provisional[];
   year: number;
   rulePackId: string | null;
   rulePackLocked: boolean | null;
@@ -43,7 +73,7 @@ export function SheetContent({sheet}: {sheet: Sheet}) {
     <h2>{sheet.year}年分 申告準備・転記シート</h2>
     <p>登録データに基づく申告準備資料です。転記前に帳簿・証明書・対象年分の公式様式と照合してください</p>
     <p>適用ルールパック　{sheet.rulePackId ? sheet.rulePackId + (sheet.rulePackLocked ? '（固定済み）' : '（未固定）') : '未収録'}</p>
-    {sheet.warnings.length > 0 && <ul>{sheet.warnings.map((text,i) => <li key={i}>{text}</li>)}</ul>}
+    <TaxWarnings warnings={sheet.warnings} provisional={sheet.provisional} />
     {[...sections].map(([section, rows]) => <section className="card" key={section}>
       <h3>{section}</h3>
       <div className="table-wrap">

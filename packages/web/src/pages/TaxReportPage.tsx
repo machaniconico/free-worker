@@ -1,5 +1,5 @@
 import { useQuestion } from '../components/ConfirmDialog.js';
-import { TaxFilingSheetPanel } from './TaxFilingSheetPanel.js';
+import { TaxFilingSheetPanel, TaxWarnings, type Provisional } from './TaxFilingSheetPanel.js';
 import { missingTarget } from '../lib/agenda.js';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -890,6 +890,7 @@ function InvoiceComparisonPanel({ year }: { year: number }) {
         </form>
         {error && <p className="error" role="alert">{error}</p>}
       </section>
+      {year === 2026 && <YearTransitionPanel />}
       {!loading && result && <InvoiceComparisonResult result={result} />}
     </div>
   );
@@ -967,4 +968,71 @@ function InvoiceComparisonResult({ result }: { result: InvoiceCompResult }) {
       </section>
     </>
   );
+}
+
+const transitionMethods = {
+  general: '本則課税', simplified: '簡易課税', two_tenths: '2割特例', three_tenths: '3割特例',
+};
+type Method = keyof typeof transitionMethods;
+interface Estimate { potentiallyEligible: boolean; totalTax: number | null }
+interface YearTransition {
+  fromYear: number;
+  toYear: number;
+  methods: {method: Method; from: Estimate; to: Estimate; deltaTotalTax: number | null}[];
+  lowestEstimate: {method: Method; totalTax: number} | null;
+  simplifiedElection: {principleDueDate: string; principle: string; transitionalGuidance: string};
+  provisional?: Provisional[];
+  warnings: string[];
+  disclaimer: string;
+}
+
+function estimateText(value: Estimate) {
+  const amount = value.totalTax === null ? '試算不可' : signedTax(value.totalTax);
+  return value.potentiallyEligible ? amount : amount + '（適用要件を確認）';
+}
+
+export function TransitionResult({result}: {result: YearTransition}) {
+  const {fromYear, toYear, lowestEstimate, simplifiedElection} = result;
+  return <>
+    <p>{fromYear}年分で2割特例が終了します。登録済みの取引とプロフィールを使い、上の比較フォームの入力は反映しません。</p>
+    <p><strong>{toYear}年分の試算上の最小額　{lowestEstimate
+      ? transitionMethods[lowestEstimate.method] + ' ' + signedTax(lowestEstimate.totalTax)
+      : '試算不可'}</strong></p>
+    <div className="table-wrap">
+      <table className="data-table ledger-table" aria-label="制度移行前後の消費税額">
+        <thead><tr><th scope="col">課税方式</th><th scope="col" className="num">{fromYear}年分</th>
+          <th scope="col" className="num">{toYear}年分（試算）</th><th scope="col" className="num">増減</th></tr></thead>
+        <tbody>{result.methods.map(({method, from, to, deltaTotalTax}) => <tr key={method}>
+          <th scope="row">{transitionMethods[method]}</th>
+          <td className="num">{method === 'three_tenths' ? '開始前' : estimateText(from)}</td><td className="num">{method === 'two_tenths' ? '終了' : estimateText(to)}</td>
+          <td className="num">{deltaTotalTax === null ? '比較不可' : formatYen(deltaTotalTax)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <h3>簡易課税の選択届出　原則期限 {simplifiedElection.principleDueDate}</h3>
+    <p>{simplifiedElection.principle}</p>
+    <p><span className="badge badge-warn">移行特例・要確認</span> {simplifiedElection.transitionalGuidance}</p>
+    <TaxWarnings warnings={result.warnings} provisional={result.provisional} />
+    <p className="muted">{result.disclaimer}</p>
+  </>;
+}
+
+export function YearTransitionPanel() {
+  const [result, setResult] = useState<YearTransition>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError('');
+    api.get<YearTransition>('/api/tax-sim/year-transition?fromYear=2026')
+      .then(data => { if (active) setResult(data); })
+      .catch(err => { if (active) setError(toJapaneseError(err)); });
+    return () => { active = false; };
+  }, [retry]);
+  return <section className="card" aria-labelledby="year-transition">
+    <h2 id="year-transition">2026年から2027年への制度移行チェック</h2>
+    {error ? <p role="alert" className="error">制度移行の試算を取得できません。{error}
+      <button type="button" className="btn" onClick={() => setRetry(n => n + 1)}>再試行</button></p>
+      : result ? <TransitionResult result={result} /> : <p role="status">試算中…</p>}
+  </section>;
 }

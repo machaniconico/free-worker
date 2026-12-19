@@ -4,6 +4,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import { api, isTauriDesktop, type Health } from '../api.js';
 import { currentMonth, formatYen, todayStr, toJapaneseError } from '../lib/format.js';
 
+import { yearTransitionLinks } from '../lib/agendaLinks.js';
 import { alertTargetLink, type AgendaAlert, type AgendaState } from '../lib/agenda.js';
 
 interface SalesSummary {
@@ -34,10 +35,25 @@ const KIND_LABELS: Record<AgendaAlert['kind'], string> = {
   payroll_salary_report: '給与支払報告書',
   rule_pack_missing_year: 'ルールパック',
   rule_pack_stale: 'ルールパック',
+  year_transition_checklist: '年跨ぎ',
   law_transition: '制度移行',
 };
 
 function AlertLink({ alert }: { alert: AgendaAlert }) {
+  const links = yearTransitionLinks(alert);
+  if (links) return <>
+    <strong>{alert.title}</strong>
+    {links.openCount !== null && <span>　未対応 {links.openCount}件</span>}
+    {links.items.length > 0 && <details>
+      <summary>チェック項目を表示</summary>
+      <ul>{links.items.map(item => <li key={item.title}>{item.due}　{item.title}（{item.status}）</li>)}</ul>
+    </details>}
+    <div className="actions">
+      <Link to={links.filing}>申告準備</Link>
+      <Link to={links.rules}>翌年のルールパック</Link>
+      {links.transition && <Link to={links.transition}>制度移行チェック</Link>}
+    </div>
+  </>;
   const to = alertTargetLink(alert);
   return to ? <Link to={to}>{alert.title}</Link> : <>{alert.title}</>;
 }
@@ -181,9 +197,9 @@ export function HomePage() {
               <div key={i} className="agenda-row">
                 <span className={severityBadgeClass(alert.severity)}>{severityLabel(alert.severity)}</span>
                 <span className="agenda-kind">{Object.hasOwn(KIND_LABELS, alert.kind) ? KIND_LABELS[alert.kind] : 'その他'}</span>
-                <span className="agenda-title">
+                <div className="agenda-title">
                   <AlertLink alert={alert} />
-                </span>
+                </div>
                 {alert.dueDate && <span className="agenda-due">期日: {alert.dueDate}</span>}
               </div>
             ))}

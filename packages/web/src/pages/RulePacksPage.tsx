@@ -1,3 +1,4 @@
+import { ProvisionalNotice, type Provisional } from './TaxFilingSheetPanel.js';
 import { useQuestion } from '../components/ConfirmDialog.js';
 import { useSearchParams } from 'react-router-dom';
 import { parseYearInput } from '../lib/yearOptions.js';
@@ -10,6 +11,29 @@ export function RulePacksPage() {
     return <><h1>ルールパック</h1><p>ルールパックはデスクトップ版で管理できます。</p></>;
   }
   return <DesktopRulePacksPage />;
+}
+
+interface ActiveRules {
+  pack: RulePackMeta;
+  provisional?: Provisional[];
+}
+
+export function PackReview({year}: {year: number}) {
+  const [rules, setRules] = useState<ActiveRules>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError('');
+    api.get<ActiveRules>('/api/rule-packs/active?year=' + year)
+      .then(data => { if (active) setRules(data); })
+      .catch(err => { if (active) setError(message(err)); });
+    return () => { active = false; };
+  }, [year, retry]);
+  if (error) return <p role="alert" className="error">{year}年分の暫定値を確認できません。{error}
+    <button className="btn" onClick={() => setRetry(n => n + 1)}>再試行</button></p>;
+  if (!rules) return <p role="status">{year}年分の暫定値を確認中…</p>;
+  return <ProvisionalNotice items={rules.provisional} context={year + '年分 ' + rules.pack.packId} />;
 }
 
 function DesktopRulePacksPage() {
@@ -103,6 +127,8 @@ function DesktopRulePacksPage() {
             </table>
           </div>
         )}
+        {packs?.filter(pack => pack.isActive).map(pack =>
+          <PackReview key={pack.packId} year={pack.fiscalYear} />)}
       </section>
     </>
   );

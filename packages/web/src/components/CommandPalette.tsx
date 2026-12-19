@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { toJapaneseError } from '../lib/format.js';
-import { canonicalUrl, WORKSPACES } from '../lib/workspaces.js';
+import { canonicalUrl, EXTRA_TABS, WORKSPACES } from '../lib/workspaces.js';
 
 export interface CommandItem {
   id: string;
@@ -19,6 +19,10 @@ const STATIC_COMMANDS: ReadonlyArray<CommandItem> = [
   { id: 'act-quote', label: '+ 見積書を作成', sub: 'クイック操作', to: '/quotes?new=1', keywords: '見積 新規 作成 quote' },
   { id: 'act-unpaid', label: '未入金の注文一覧を開く', sub: 'クイック操作', to: '/sales?scope=all&status=unpaid', keywords: '未入金 未収 売掛 消込 unpaid' },
   // Navigation
+  ...EXTRA_TABS.map(tab => ({
+    id: 'nav-' + tab.path, label: tab.label, sub: '画面移動', to: tab.path,
+    keywords: tab.path === '/work/sales/reconciliation' ? '銀行明細消込 銀行明細の消し込み bank reconciliation' : tab.path,
+  })),
   { id: 'nav-home', label: 'ホーム（今日の業務デスク）', sub: '画面移動', to: '/', keywords: 'ホーム 今日 やること home' },
   { id: 'nav-dash', label: 'ダッシュボード（月次分析）', sub: '画面移動', to: '/dashboard', keywords: 'ダッシュボード KPI 分析 dashboard' },
   { id: 'nav-cashflow', label: '資金繰り', sub: '画面移動', to: '/cashflow', keywords: '資金繰り ランウェイ キャッシュ cashflow' },
@@ -56,7 +60,7 @@ export function commandFor(hit: Hit): CommandItem {
 }
 
 const storageKey = 'free-worker.recentPaths';
-const paths = new Set<string>(WORKSPACES.flatMap(w => w.tabs.map(t => t.path)));
+const paths = new Set<string>([...WORKSPACES.flatMap(w => w.tabs.map(t => t.path)), ...EXTRA_TABS.map(t => t.path)]);
 export function recentPaths(current: string, stored: unknown): string[] {
   return [...new Set([current, ...(Array.isArray(stored) ? stored : [])]
     .filter((p): p is string => typeof p === 'string' && paths.has(p)))].slice(0, 8);
@@ -72,6 +76,12 @@ export function scheduleSearch(query: string, composing: boolean, publish: (item
       .catch((e: unknown) => { if (active) fail(toJapaneseError(e)); });
   }, 150);
   return () => { active = false; clearTimeout(timer); };
+}
+
+export function matchingCommands(query: string) {
+  const q = query.normalize('NFKC').trim().toLowerCase();
+  return STATIC_COMMANDS.filter(c =>
+    `${c.label} ${c.sub} ${c.keywords}`.toLowerCase().includes(q));
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -120,9 +130,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }, [open]);
 
   const items = useMemo<CommandItem[]>(() => {
-    const q = query.normalize('NFKC').trim().toLowerCase();
-    if (q) return [...STATIC_COMMANDS.filter(c =>
-      `${c.label} ${c.sub} ${c.keywords}`.toLowerCase().includes(q)), ...records];
+    if (query.trim()) return [...matchingCommands(query), ...records];
     const history = recent.flatMap(path => {
       const command = STATIC_COMMANDS.find(c => canonicalUrl(c.to) === path);
       return command ? [{...command, sub: '最近使った画面'}] : [];

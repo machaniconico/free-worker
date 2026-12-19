@@ -18,8 +18,8 @@ function Drill({ to, label, children }: { to: string; label: string; children: R
     : <a href={to} aria-label={label}>{children}</a>;
 }
 
-function Hatch({ id }: { id: string }) {
-  return <defs><pattern id={id} patternUnits="userSpaceOnUse" width="6" height="6">
+function Hatch({ id, reverse = false }: { id: string; reverse?: boolean }) {
+  return <defs><pattern id={id} patternTransform={reverse ? 'rotate(90)' : undefined} patternUnits="userSpaceOnUse" width="6" height="6">
     <rect width="6" height="6" fill="var(--panel)" />
     <path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke="currentColor" strokeWidth="2" />
   </pattern></defs>;
@@ -70,30 +70,43 @@ export function MonthlyTrendChart({ months }: { months: TrendMonth[] }) {
   </figure>;
 }
 
+function agingLabel(id: string) {
+  if (id === '90+') return '91日以上';
+  if (/^\d+\+$/.test(id)) return id.slice(0, -1) + '日以上';
+  return /^\d+-\d+$/.test(id) ? id.replace('-', '〜') + '日' : id;
+}
+
 export function AgingChart({ buckets, total }: { buckets: AgingBucket[]; total: { count: number; amount: number } }) {
   const id = useId();
-  if (!buckets.length || !total.count) return empty;
+  const matches = buckets.reduce((sum, b) => sum + b.amount, 0) === total.amount &&
+    buckets.reduce((sum, b) => sum + b.count, 0) === total.count;
+  if (matches && !total.count && !total.amount) return empty;
+  const fills = ['var(--accent)', 'url(#'+id+')', 'var(--text)', 'var(--danger)', 'url(#'+id+'-reverse)'];
+  let cumulative = 0;
   const target = (b: AgingBucket) => '/dashboard?bucket=' + encodeURIComponent(b.label);
   let offset = 0;
   return <figure className="ledger-chart">
     <figcaption>未入金額の構成比（左から経過日数順）。区分を選ぶと督促候補を絞り込みます。</figcaption>
-    <svg viewBox="0 0 720 52" role="group" aria-label="売掛金エイジング 横積み棒グラフ">
+    {!matches && <p role="alert" className="error">区分の合計が全体と一致しません。下の数値表を確認してください。</p>}
+    {matches && total.amount > 0 && <svg viewBox="0 0 720 52" role="group" aria-label="売掛金エイジング 横積み棒グラフ">
       <Hatch id={id} />
+      <Hatch id={id+'-reverse'} reverse />
       {buckets.map((b,i) => {
         const x = offset;
-        const width = 720 * b.amount / (total.amount || 1);
-        offset += width;
-        return width > 0 && <Drill key={b.label} to={target(b)} label={b.label+'日 '+formatYen(b.amount)}>
-          <title>{b.label+'日 '+formatYen(b.amount)}</title>
-          <rect x={x} width={width} height="52" stroke="var(--panel)"
-            fill={['var(--accent)','url(#'+id+')','var(--text)','var(--danger)'][i]} />
-          {width > 68 && <text x={x+width/2} y="31" className="bucket-label">{b.label}日</text>}
+        cumulative += b.amount;
+        offset = cumulative / total.amount * 720;
+        const width = offset - x;
+        const label = agingLabel(b.label);
+        return width > 0 && <Drill key={b.label} to={target(b)} label={label+' '+formatYen(b.amount)}>
+          <title>{label+' '+formatYen(b.amount)}</title>
+          <rect x={x} width={width} height="52" stroke="var(--panel)" fill={fills[i % fills.length]} />
+          {width > 88 && <text x={x+width/2} y="31" className="bucket-label">{label}</text>}
         </Drill>;
       })}
-    </svg>
+    </svg>}
     <div className="table-wrap"><table className="data-table" aria-label="経過日数別の売掛金">
       <thead><tr><th>経過日数</th><th>件数</th><th>金額（税込）</th></tr></thead>
-      <tbody>{buckets.map(b => <tr key={b.label}><th scope="row"><Drill to={target(b)} label={b.label+'日'}>{b.label}日</Drill></th>
+      <tbody>{buckets.map(b => <tr key={b.label}><th scope="row"><Drill to={target(b)} label={agingLabel(b.label)}>{agingLabel(b.label)}</Drill></th>
         <td>{b.count}件</td><td>{formatYen(b.amount)}</td></tr>)}</tbody>
       <tfoot><tr><th>合計</th><td>{total.count}件</td><td>{formatYen(total.amount)}</td></tr></tfoot>
     </table></div>
