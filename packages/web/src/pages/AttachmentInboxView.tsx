@@ -322,7 +322,7 @@ export function AttachmentInboxView() {
     </div>
     {error ? <p role="alert" className="error">{error}</p> : <div role="status">{notice}</div>}
     {current ? <div className="inbox-split">
-      <LocalPreview key={current.id} item={current} />
+      <LocalPreview key={'preview-' + current.id} item={current} />
       {status === 'pending' ? <FilingForm key={current.id} item={current} busy={busy} resolve={resolve} /> :
         <div className="actions"><button className="btn" disabled={busy} onClick={() => void resolve({type: 'reopen'})}>未仕分けに戻す</button></div>}
     </div> : <p className="muted">{queue ? '待ち行列は空です。' : !error && '読み込み中…'}</p>}

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::{
-    params, params_from_iter, Connection, OptionalExtension, Transaction, TransactionBehavior,
+    params, Connection, OptionalExtension, Transaction, TransactionBehavior,
 };
 use serde::{Deserialize, Serialize};
 
@@ -111,59 +111,27 @@ pub fn write_audit<B: Serialize, A: Serialize>(
 }
 
 pub fn list_audit(conn: &Connection, filter: &AuditFilter) -> CoreResult<Vec<AuditLogEntry>> {
-    let mut conditions: Vec<String> = Vec::new();
-    let mut values: Vec<String> = Vec::new();
-
-    if let Some(et) = filter
-        .entity_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        values.push(et.to_string());
-        conditions.push(format!("entity_type = ?{}", values.len()));
+    fn trimmed(value: &Option<String>) -> Option<&str> {
+        value.as_deref().map(str::trim).filter(|s| !s.is_empty())
     }
-    if let Some(act) = filter
-        .action
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        values.push(act.to_string());
-        conditions.push(format!("action = ?{}", values.len()));
-    }
-    if let Some(from) = filter
-        .from
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        values.push(from.to_string());
-        conditions.push(format!("created_at >= ?{}", values.len()));
-    }
-    if let Some(to) = filter
-        .to
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        values.push(to.to_string());
-        conditions.push(format!("created_at <= ?{}", values.len()));
-    }
-
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
-    let sql = format!(
+    let mut stmt = conn.prepare(
         "SELECT id, actor, action, entity_type, entity_id, before_json, after_json, created_at
-         FROM audit_logs{}
+         FROM audit_logs
+         WHERE (?1 IS NULL OR entity_type = ?1)
+           AND (?2 IS NULL OR action = ?2)
+           AND (?3 IS NULL OR created_at >= ?3)
+           AND (?4 IS NULL OR created_at <= ?4)
          ORDER BY created_at DESC, id DESC",
-        where_clause
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(values.iter()), audit_row)?;
+    )?;
+    let rows = stmt.query_map(
+        [
+            trimmed(&filter.entity_type),
+            trimmed(&filter.action),
+            trimmed(&filter.from),
+            trimmed(&filter.to),
+        ],
+        audit_row,
+    )?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r?);

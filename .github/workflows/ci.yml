@@ -8,42 +8,28 @@ on:
 jobs:
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node
-        if: ${{ hashFiles('package.json') != '' }}
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
-
-      - name: Install dependencies
-        if: ${{ hashFiles('package.json') != '' }}
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Tauri Linux dependencies
         run: |
-          if [ -f pnpm-lock.yaml ]; then
-            corepack enable && pnpm install --frozen-lockfile
-          elif [ -f yarn.lock ]; then
-            corepack enable && yarn install --frozen-lockfile
-          elif [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-
-      - name: Run tests
-        run: |
-          if [ -f package.json ] && node -e "process.exit((require('./package.json').scripts||{}).test?0:1)"; then
-            if   [ -f pnpm-lock.yaml ]; then pnpm test;
-            elif [ -f yarn.lock ];      then yarn test;
-            else npm test --if-present; fi
-          elif [ -f .auto-merge-no-test-ok ]; then
-            # Explicit opt-in: repo owner has acknowledged this gate verifies nothing.
-            echo "No test script detected, but .auto-merge-no-test-ok opt-in is present — passing."
-          else
-            echo "::error::No test script detected — refusing to certify this PR as tested."
-            echo "This 'test' status gates auto-merge but nothing was actually verified."
-            echo "Add a 'test' script to package.json, or create a '.auto-merge-no-test-ok'"
-            echo "file in the repo root to explicitly opt out (NOT a real safety gate)."
-            exit 1
-          fi
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+      - run: npm ci
+      - run: cargo fetch --locked
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+      - run: cargo test --workspace --offline
+      - run: npm run desktop:check
+        env:
+          CARGO_NET_OFFLINE: 'true'
