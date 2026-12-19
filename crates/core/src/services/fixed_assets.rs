@@ -278,7 +278,16 @@ struct ResolvedAssetRules {
 }
 
 fn asset_rules(conn: &Connection, year: i32) -> CoreResult<ResolvedAssetRules> {
-    match resolve_rules(conn, year) {
+    asset_rules_on(conn, year, None)
+}
+
+fn asset_rules_on(conn: &Connection, year: i32, as_of: Option<&str>) -> CoreResult<ResolvedAssetRules> {
+    let resolved = match as_of {
+        None => resolve_rules(conn, year),
+        Some(date) => crate::rules::resolver::resolve_rules_on(conn, year,
+            date.clamp(&format!("{year}-01-01"), &format!("{year}-12-31"))),
+    };
+    match resolved {
         Ok(resolved) => {
             let rules: RulesV1 = serde_json::from_value(resolved.rules)?;
             Ok(ResolvedAssetRules {
@@ -631,11 +640,12 @@ fn rules_for_year<'a>(
     conn: &Connection,
     cache: &'a mut BTreeMap<i32, ResolvedAssetRules>,
     year: i32,
+    as_of: Option<&str>,
 ) -> CoreResult<&'a ResolvedAssetRules> {
     use std::collections::btree_map::Entry;
     Ok(match cache.entry(year) {
         Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => entry.insert(asset_rules(conn, year)?),
+        Entry::Vacant(entry) => entry.insert(asset_rules_on(conn, year, as_of)?),
     })
 }
 
@@ -665,6 +675,7 @@ fn depreciation_row(
     asset: &FixedAsset,
     service: NaiveDate,
     year: i32,
+    as_of: Option<&str>,
 ) -> CoreResult<DepreciationRow> {
     let a = &asset.details;
     let mut row = DepreciationRow {
@@ -704,7 +715,7 @@ fn depreciation_row(
                 _ => 0,
             },
             DepreciationMethod::StraightLine => {
-                let rules = rules_for_year(conn, cache, period)?;
+                let rules = rules_for_year(conn, cache, period, as_of)?;
                 let rate = a
                     .useful_life_years
                     .and_then(|years| rules.assets.straight_line_rate_bps_by_life.get(&years))
@@ -735,9 +746,15 @@ fn depreciation_row(
 }
 
 pub fn depreciation_year(conn: &Connection, year: i32) -> CoreResult<DepreciationYear> {
+    depreciation_year_on(conn, year, None)
+}
+
+pub(super) fn depreciation_year_on(
+    conn: &Connection, year: i32, as_of: Option<&str>,
+) -> CoreResult<DepreciationYear> {
     valid_year(year)?;
     let mut cache = BTreeMap::new();
-    let target = rules_for_year(conn, &mut cache, year)?;
+    let target = rules_for_year(conn, &mut cache, year, as_of)?;
     let pack_id = target.pack_id.clone();
     let projected = target.projected;
     let year_start = format!("{year}-01-01");
@@ -772,7 +789,7 @@ pub fn depreciation_year(conn: &Connection, year: i32) -> CoreResult<Depreciatio
                 );
             }
         }
-        let row = depreciation_row(conn, &mut cache, &asset, service, year)?;
+        let row = depreciation_row(conn, &mut cache, &asset, service, year, as_of)?;
         if let Some(raw) = row.raw_depreciation {
             raw_total += i128::from(raw);
             business_total += i128::from(row.deductible_depreciation.unwrap_or_default());

@@ -913,26 +913,13 @@ fn withholding_deadline(paid: NaiveDate, special: bool) -> (i32, u32, u32) {
     }
 }
 
-pub(crate) fn outstanding_withholding(
+pub(super) fn withholding_dates(
     conn: &Connection,
-    as_of: &str,
-    include_future: bool,
-) -> CoreResult<Vec<WithholdingDue>> {
-    let mut stmt = conn.prepare(
-        "SELECT o.id,o.vendor_id,o.title,o.paid_on,o.withholding_tax,o.withholding_special_approved,
-                COALESCE(o.withholding_category_at_order,v.withholding_category)
-           FROM subcontractor_orders o JOIN vendors v ON v.id=o.vendor_id
-          WHERE o.status='paid' AND o.withholding_tax>0 AND o.paid_on IS NOT NULL
-            AND (?2 OR o.paid_on<=?1) AND (o.withholding_remitted_on IS NULL OR o.withholding_remitted_on>?1)
-          ORDER BY o.paid_on,o.id",
-    )?;
-    let mut rows = stmt.query(params![as_of, include_future])?;
-    let mut result = Vec::new();
+) -> CoreResult<impl FnMut(NaiveDate, bool, &str) -> CoreResult<String> + '_> {
     let mut local_holidays = BTreeMap::<(i32, u32, u32), BTreeSet<String>>::new();
     let packs = list_packs(conn, None)?;
-    while let Some(row) = rows.next()? {
-        let paid = validate_day(&row.get::<_, String>(3)?)?;
-        let special = row.get::<_, bool>(5)? && row.get::<_, String>(6)? == PROFESSIONAL;
+    Ok(move |paid, approved, category: &str| {
+        let special = approved && category == PROFESSIONAL;
         let (year, month, day) = withholding_deadline(paid, special);
         if let std::collections::btree_map::Entry::Vacant(entry) =
             local_holidays.entry((year, month, day))
@@ -966,11 +953,33 @@ pub(crate) fn outstanding_withholding(
             .iter()
             .map(String::as_str)
             .collect();
+        calendar::due_date(&template, year, &holidays)
+    })
+}
+
+pub(crate) fn outstanding_withholding(
+    conn: &Connection,
+    as_of: &str,
+    include_future: bool,
+) -> CoreResult<Vec<WithholdingDue>> {
+    let mut stmt = conn.prepare(
+        "SELECT o.id,o.vendor_id,o.title,o.paid_on,o.withholding_tax,o.withholding_special_approved,
+                COALESCE(o.withholding_category_at_order,v.withholding_category)
+           FROM subcontractor_orders o JOIN vendors v ON v.id=o.vendor_id
+          WHERE o.status='paid' AND o.withholding_tax>0 AND o.paid_on IS NOT NULL
+            AND (?2 OR o.paid_on<=?1) AND (o.withholding_remitted_on IS NULL OR o.withholding_remitted_on>?1)
+          ORDER BY o.paid_on,o.id",
+    )?;
+    let mut rows = stmt.query(params![as_of, include_future])?;
+    let mut result = Vec::new();
+    let mut due_date = withholding_dates(conn)?;
+    while let Some(row) = rows.next()? {
+        let paid = validate_day(&row.get::<_, String>(3)?)?;
         result.push(WithholdingDue {
             order_id: row.get(0)?,
             vendor_id: row.get(1)?,
             title: row.get(2)?,
-            due_date: calendar::due_date(&template, year, &holidays)?,
+            due_date: due_date(paid, row.get(5)?, &row.get::<_, String>(6)?)?,
             amount: row.get(4)?,
         });
     }
@@ -1615,12 +1624,18 @@ pub fn list_received_reports(
 ) -> CoreResult<Vec<ReceivedWithholdingReport>> {
     year.map(report_year).transpose()?;
     let tx = conn.unchecked_transaction()?;
-    let result = received_records(&tx, None, year)?
-        .into_iter()
-        .map(|row| with_comparison(&tx, row))
-        .collect::<CoreResult<_>>()?;
+    let result = received_reports_in_tx(&tx, year)?;
     tx.commit()?;
     Ok(result)
+}
+
+pub(super) fn received_reports_in_tx(
+    tx: &Connection, year: Option<i32>,
+) -> CoreResult<Vec<ReceivedWithholdingReport>> {
+    received_records(tx, None, year)?
+        .into_iter()
+        .map(|row| with_comparison(tx, row))
+        .collect()
 }
 
 pub fn get_received_report(

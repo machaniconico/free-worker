@@ -139,6 +139,34 @@ async fn export_text_file(
 }
 
 #[tauri::command]
+async fn generate_accountant_pack(
+    app: tauri::AppHandle,
+    request: free_worker_core::services::accountant_pack::PackRequest,
+) -> Result<Value, ApiResponse> {
+    use free_worker_core::services::accountant_pack;
+    let today = today_iso();
+    request.validate(&today).map_err(ApiResponse::from_error)?;
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(serde_json::json!({"cancelled": true}));
+    };
+    let parent = folder.into_path().map_err(|_| ApiResponse::err(400, "pack_output_invalid", None))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut conn = state.conn.lock().map_err(|_| ApiResponse::err(500, "database_lock", None))?;
+        let utc = free_worker_core::util::dates::now_iso_utc();
+        let generated_at = format!("{}Z", &utc[..19]);
+        let pack = accountant_pack::generate(
+            &mut conn, &state.ctx, request, &parent, &today, &generated_at, "local_user",
+        ).map_err(ApiResponse::from_error)?;
+        Ok(serde_json::json!({
+            "cancelled": false, "dirName": pack.dir_name, "path": pack.dir,
+            "packDigest": pack.pack_digest, "manifestSha256": pack.manifest_sha256,
+            "fileCount": pack.file_count, "isProvisionalDraft": pack.is_provisional_draft
+        }))
+    }).await.map_err(|_| ApiResponse::err(500, "pack_generation_failed", None))?
+}
+
+#[tauri::command]
 fn export_pdf_print(window: tauri::WebviewWindow) -> Result<(), String> {
     window.eval("window.print()").map_err(|error| error.to_string())
 }
@@ -424,6 +452,7 @@ pub fn run() {
             get_data_dir,
             save_text_file,
             export_text_file,
+            generate_accountant_pack,
             export_pdf_print,
             pick_backup_file,
             import_rule_pack_file,

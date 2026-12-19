@@ -494,7 +494,7 @@ fn sha256_file(path: &Path) -> CoreResult<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn assert_usable_passphrase(passphrase: &str) -> CoreResult<()> {
+pub(super) fn assert_usable_passphrase(passphrase: &str) -> CoreResult<()> {
     if passphrase.chars().count() < 8 {
         return Err(CoreError::validation(
             "passphrase must be at least 8 characters",
@@ -650,7 +650,7 @@ fn map_restore_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RestoreTestLog> 
     })
 }
 
-mod v2 {
+pub(super) mod v2 {
     use std::collections::{BTreeMap, HashMap};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
@@ -674,8 +674,8 @@ mod v2 {
     // and ciphertext with its 16-byte authentication tag.
     const CHUNK_BYTES: usize = 1024 * 1024;
     const MAX_HEADER_BYTES: usize = 16 * 1024;
-    const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-    const ALGORITHM: &str = "aes-256-gcm-stream";
+    pub(in crate::services) const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+    pub(in crate::services) const ALGORITHM: &str = "aes-256-gcm-stream";
     const DATABASE_ENTRY: &str = "database.sqlite";
     const MANIFEST_ENTRY: &str = "manifest.json";
 
@@ -692,9 +692,9 @@ mod v2 {
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Fingerprint {
-        sha256: String,
-        size_bytes: u64,
+    pub(in crate::services) struct Fingerprint {
+        pub(in crate::services) sha256: String,
+        pub(in crate::services) size_bytes: u64,
     }
 
     #[derive(Debug, Serialize, Deserialize)]
@@ -758,7 +758,7 @@ mod v2 {
         }
     }
 
-    struct StreamWriter<W> {
+    pub(in crate::services) struct StreamWriter<W> {
         output: W,
         crypto: StreamCipher,
         pending: Vec<u8>,
@@ -786,7 +786,7 @@ mod v2 {
             Ok(())
         }
 
-        fn finish(mut self) -> io::Result<W> {
+        pub(in crate::services) fn finish(mut self) -> io::Result<W> {
             self.seal(1)?;
             self.output.flush()?;
             Ok(self.output)
@@ -811,7 +811,7 @@ mod v2 {
         }
     }
 
-    struct StreamReader<R> {
+    pub(in crate::services) struct StreamReader<R> {
         input: R,
         crypto: StreamCipher,
         current: Cursor<Vec<u8>>,
@@ -870,10 +870,16 @@ mod v2 {
         }
     }
 
-    fn open_stream<R: Read>(mut input: R, passphrase: &str) -> CoreResult<StreamReader<R>> {
+    fn open_stream<R: Read>(input: R, passphrase: &str) -> CoreResult<StreamReader<R>> {
+        Ok(open_container(input, passphrase, MAGIC_V2, None)?.0)
+    }
+
+    pub(in crate::services) fn open_container<R: Read>(
+        mut input: R, passphrase: &str, expected_magic: &[u8; 8], kind: Option<&str>,
+    ) -> CoreResult<(StreamReader<R>, Option<i32>)> {
         let mut magic = [0; 8];
         input.read_exact(&mut magic)?;
-        if &magic != MAGIC_V2 {
+        if &magic != expected_magic {
             return Err(invalid("invalid v2 backup magic"));
         }
         let mut header_len = [0; 4];
@@ -884,7 +890,16 @@ mod v2 {
         }
         let mut bytes = vec![0; size];
         input.read_exact(&mut bytes)?;
-        let header: Header = serde_json::from_slice(&bytes)?;
+        let (header, year): (Header, _) = if let Some(kind) = kind {
+            let mut fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&bytes)?;
+            if fields.remove("kind").as_ref().and_then(|v| v.as_str()) != Some(kind) {
+                return Err(invalid("invalid stream kind"));
+            }
+            let year = fields.remove("year").ok_or_else(|| invalid("missing year"))?;
+            (serde_json::from_value(serde_json::to_value(fields)?)?, Some(serde_json::from_value(year)?))
+        } else {
+            (serde_json::from_slice(&bytes)?, None)
+        };
         if header.version != 2 || header.algorithm != ALGORITHM || header.kdf != "scrypt" {
             return Err(invalid("unsupported v2 backup header"));
         }
@@ -900,15 +915,22 @@ mod v2 {
             .try_into()
             .map_err(|_| invalid("invalid v2 backup nonce"))?;
         let crypto = StreamCipher::new(passphrase, &salt, &nonce, bytes)?;
-        Ok(StreamReader {
+        Ok((StreamReader {
             input,
             crypto,
             current: Cursor::new(Vec::new()),
             finished: false,
-        })
+        }, year))
     }
 
-    fn start_stream<W: Write>(mut output: W, passphrase: &str) -> CoreResult<StreamWriter<W>> {
+    fn start_stream<W: Write>(output: W, passphrase: &str) -> CoreResult<StreamWriter<W>> {
+        start_container(output, passphrase, MAGIC_V2, &now_iso_utc(), None)
+    }
+
+    pub(in crate::services) fn start_container<W: Write>(
+        mut output: W, passphrase: &str, magic: &[u8; 8], created_at: &str,
+        extra: Option<(&str, i32)>,
+    ) -> CoreResult<StreamWriter<W>> {
         let mut salt = [0; SALT_BYTES];
         let mut nonce = [0; IV_BYTES];
         let mut rng = rand::thread_rng();
@@ -920,10 +942,17 @@ mod v2 {
             kdf: "scrypt".into(),
             salt: BASE64.encode(&salt),
             base_nonce: BASE64.encode(nonce),
-            created_at: now_iso_utc(),
+            created_at: created_at.into(),
         };
-        let bytes = serde_json::to_vec(&header)?;
-        output.write_all(MAGIC_V2)?;
+        let bytes = if let Some((kind, year)) = extra {
+            let mut fields = serde_json::to_value(header)?;
+            fields["kind"] = kind.into();
+            fields["year"] = year.into();
+            serde_json::to_vec(&fields)?
+        } else {
+            serde_json::to_vec(&header)?
+        };
+        output.write_all(magic)?;
         output.write_all(&(bytes.len() as u32).to_be_bytes())?;
         output.write_all(&bytes)?;
         let crypto = StreamCipher::new(passphrase, &salt, &nonce, bytes)?;
@@ -1029,7 +1058,7 @@ mod v2 {
         }
     }
 
-    fn fingerprint(path: &Path) -> CoreResult<Fingerprint> {
+    pub(in crate::services) fn fingerprint(path: &Path) -> CoreResult<Fingerprint> {
         let mut reader = HashReader::new(File::open(path)?);
         io::copy(&mut reader, &mut io::sink())?;
         Ok(reader.finish())
@@ -1072,7 +1101,7 @@ mod v2 {
         Ok(attachments)
     }
 
-    fn append_file<W: Write>(
+    pub(in crate::services) fn append_file<W: Write>(
         archive: &mut tar::Builder<W>,
         archive_name: &str,
         path: &Path,
@@ -1094,7 +1123,7 @@ mod v2 {
         Ok(())
     }
 
-    fn entry_header(size: u64) -> tar::Header {
+    pub(in crate::services) fn entry_header(size: u64) -> tar::Header {
         let mut header = tar::Header::new_ustar();
         header.set_size(size);
         header.set_mode(0o600);

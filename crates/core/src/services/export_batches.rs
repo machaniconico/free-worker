@@ -25,15 +25,21 @@ struct Request {
     confirm: Option<bool>,
     note: Option<String>,
 }
-struct Preview {
+pub(super) struct Preview {
     book: JournalBook,
     year: i32,
     format: Format,
-    body: Value,
-    items: Vec<Value>,
+    pub(super) body: Value,
+    pub(super) items: Vec<Value>,
 }
 
 fn diff(c: &Connection, fmt: &str, from: &str, to: &str) -> CoreResult<Preview> {
+    diff_on(c, fmt, from, to, None)
+}
+
+pub(super) fn diff_on(
+    c: &Connection, fmt: &str, from: &str, to: &str, as_of: Option<&str>,
+) -> CoreResult<Preview> {
     let format = Format::parse(fmt)?;
     if validate_exact_iso_date(from).is_err() || validate_exact_iso_date(to).is_err() || from > to {
         return Err(invalid("invalid_period"));
@@ -42,7 +48,7 @@ fn diff(c: &Connection, fmt: &str, from: &str, to: &str) -> CoreResult<Preview> 
         return Err(invalid("export_period_cross_year"));
     }
     let year = from[..4].parse().map_err(|_| invalid("invalid_period"))?;
-    let mut book = journal::journals(c, year)?;
+    let mut book = journal::journals_on(c, year, as_of)?;
     book.journal
         .retain(|j| (from..=to).contains(&j.date.as_str()));
     // Each key has its own history, even across overlapping date ranges.

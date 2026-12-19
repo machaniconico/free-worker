@@ -376,15 +376,23 @@ pub fn years(conn: &Connection) -> CoreResult<Vec<i32>> {
 
 /// Year-end estimates, ledger amounts and source metadata must agree on one snapshot.
 pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::Value> {
-    use super::{apportionment, invoice_tax_sim, tax_reserve};
-    use serde_json::json;
     crate::rules::schema::valid_year(year)?;
     let tx = conn.transaction()?;
-    let report = annual_report(&tx, Some(year))?;
-    let split = apportionment::summarize(&tx, year)?;
-    let deductions = tax_reserve::list_deductions(&tx, year)?;
+    let result = filing_sheet_in_tx(&tx, year, None)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+pub(super) fn filing_sheet_in_tx(
+    tx: &Connection, year: i32, as_of: Option<&str>,
+) -> CoreResult<serde_json::Value> {
+    use super::{apportionment, invoice_tax_sim, tax_reserve};
+    use serde_json::json;
+    let report = annual_report(tx, Some(year))?;
+    let split = apportionment::summarize(tx, year)?;
+    let deductions = tax_reserve::list_deductions(tx, year)?;
     // Snapshots are cumulative. Only an explicitly entered value counts as a record.
-    let paid = tax_reserve::list_snapshots(&tx, year)?
+    let paid = tax_reserve::list_snapshots(tx, year)?
         .into_iter()
         .find_map(|r| r.breakdown.pointer("/inputs/prepaymentPaid")?.as_i64());
     let options = tax_reserve::ReserveOptions {
@@ -392,13 +400,13 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
         prepayment_paid: paid,
         ..Default::default()
     };
-    let estimate = match tax_reserve::estimate_in_tx(&tx, year, options) {
+    let estimate = match tax_reserve::estimate_in_tx_on(tx, year, options, as_of) {
         Ok(e) => Some(e),
         Err(crate::error::CoreError::NotFound(_)) => None,
         Err(err) => return Err(err),
     };
     let (comparison, provisional, defense) = if estimate.is_some() {
-        let (comparison, tax) = invoice_tax_sim::annual_comparison(&tx, year)?;
+        let (comparison, tax) = invoice_tax_sim::annual_comparison(tx, year)?;
         (
             Some(comparison),
             tax.provisional,
@@ -640,7 +648,6 @@ pub fn filing_sheet(conn: &mut Connection, year: i32) -> CoreResult<serde_json::
         )
     }
     warnings.extend(provisional.iter().map(|p| p.warning()));
-    tx.commit()?;
     Ok(
         json!({"year":year,"rulePackId":estimate.as_ref().map(|e|&e.rule_pack_id),
         "rulePackLocked":estimate.as_ref().map(|e|e.rule_pack_locked),"rows":rows,"warnings":warnings,"provisional":provisional}),

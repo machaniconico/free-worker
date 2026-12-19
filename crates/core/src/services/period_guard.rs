@@ -181,6 +181,10 @@ fn reopen(
 }
 
 fn period(c: &Connection, key: &str) -> CoreResult<Value> {
+    Ok(period_with_samples(c, key)?.0)
+}
+
+pub(super) fn period_with_samples(c: &Connection, key: &str) -> CoreResult<(Value, Vec<i64>)> {
     let mut v = rows(
         c,
         "SELECT period_key AS key, period_kind AS kind, status, closed_at, close_note,
@@ -193,15 +197,17 @@ fn period(c: &Connection, key: &str) -> CoreResult<Value> {
         "key":key,"kind":kind(key)?,"status":"open","closedAt":null,
         "reopenedAt":null,"reopenReason":null,"reopenTrigger":null
     }));
-    v["counts"] = c.query_row(
+    let (staged, ids): (i64, String) = c.query_row(
         "SELECT count(*) FILTER(WHERE r.status='staged'),
-         count(*) FILTER(WHERE r.id IS NULL AND b.direction='in' AND b.excluded_at IS NULL)
+         json_group_array(b.id ORDER BY b.id) FILTER(WHERE r.id IS NULL AND b.direction='in' AND b.excluded_at IS NULL)
          FROM bank_transactions b LEFT JOIN reconciliations r
          ON r.bank_transaction_id=b.id AND r.status IN ('staged','confirmed')
          WHERE b.booked_on>=?1 AND b.booked_on<?2",
         params![key, format!("{key}~")],
-        |r| Ok(json!({"stagedReconciliations":r.get::<_,i64>(0)?,"unmatchedDeposits":r.get::<_,i64>(1)?})),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let deposits: Vec<i64> = serde_json::from_str(&ids)?;
+    v["counts"] = json!({"stagedReconciliations":staged,"unmatchedDeposits":deposits.len()});
     v["effectiveStatus"] = v["status"].clone();
     if key.len() == 7 {
         let parent: String = c.query_row(
@@ -213,7 +219,7 @@ fn period(c: &Connection, key: &str) -> CoreResult<Value> {
             v["effectiveStatus"] = json!(parent)
         }
     }
-    Ok(v)
+    Ok((v, deposits))
 }
 
 #[derive(Deserialize)]

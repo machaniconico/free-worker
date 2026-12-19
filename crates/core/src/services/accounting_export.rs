@@ -332,7 +332,7 @@ pub struct Warning {
     code: &'static str,
     source: Source,
     source_id: i64,
-    message: String,
+    pub(super) message: String,
 }
 
 pub(super) struct JournalBook {
@@ -937,7 +937,7 @@ fn subcontract_entries(conn: &Connection, book: &mut JournalBook, year: &str) ->
     Ok(())
 }
 
-fn depreciation_entries(conn: &Connection, book: &mut JournalBook, year: i32) -> CoreResult<()> {
+fn depreciation_entries(conn: &Connection, book: &mut JournalBook, year: i32, as_of: Option<&str>) -> CoreResult<()> {
     let has_assets: bool =
         conn.query_row("SELECT EXISTS(SELECT 1 FROM fixed_assets)", [], |r| {
             r.get(0)
@@ -945,7 +945,7 @@ fn depreciation_entries(conn: &Connection, book: &mut JournalBook, year: i32) ->
     if !has_assets {
         return Ok(());
     }
-    let annual = fixed_assets::depreciation_year(conn, year)?;
+    let annual = fixed_assets::depreciation_year_on(conn, year, as_of)?;
     for warning in annual.warnings {
         book.warn("depreciation_review", Source::Depreciation, 0, warning);
     }
@@ -1343,6 +1343,10 @@ pub fn preview(conn: &Connection, year: i32, format: Format) -> CoreResult<Accou
 }
 
 pub(super) fn journals(tx: &Connection, year: i32) -> CoreResult<JournalBook> {
+    journals_on(tx, year, None)
+}
+
+pub(super) fn journals_on(tx: &Connection, year: i32, as_of: Option<&str>) -> CoreResult<JournalBook> {
     let mut book = JournalBook {
         journal: Vec::new(),
         warnings: Vec::new(),
@@ -1353,7 +1357,7 @@ pub(super) fn journals(tx: &Connection, year: i32) -> CoreResult<JournalBook> {
     payment_entries(tx, &mut book, &key)?;
     expense_entries(tx, &mut book, &key)?;
     subcontract_entries(tx, &mut book, &key)?;
-    depreciation_entries(tx, &mut book, year)?;
+    depreciation_entries(tx, &mut book, year, as_of)?;
     book.journal
         .sort_by(|a, b| (&a.date, a.source, a.source_id).cmp(&(&b.date, b.source, b.source_id)));
     Ok(book)

@@ -7,7 +7,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::rules::schema::{valid_year, IncomeTaxRules, RulesV1};
 use crate::rules::{calendar, resolver};
 use crate::services::apportionment::{backup_deleted_row, summarize, yen_total};
-use crate::services::fixed_assets::{capitalized_expenses_in_year, depreciation_year};
+use crate::services::fixed_assets::{capitalized_expenses_in_year, depreciation_year_on};
 use crate::services::profile::{get_profile, list_profiles, BusinessProfile};
 use crate::util::dates::{today_iso, validate_exact_iso_date};
 use crate::util::money::{apply_bps, div_round, floor_to_unit, RoundMode};
@@ -925,6 +925,12 @@ pub(crate) fn estimate_in_tx(
     year: i32,
     options: ReserveOptions,
 ) -> CoreResult<ReserveEstimate> {
+    estimate_in_tx_on(conn, year, options, None)
+}
+
+pub(super) fn estimate_in_tx_on(
+    conn: &Connection, year: i32, options: ReserveOptions, asset_date: Option<&str>,
+) -> CoreResult<ReserveEstimate> {
     valid_year(year)?;
     options.validate()?;
     let as_of_date = options.as_of.clone().unwrap_or_else(today_iso);
@@ -1000,7 +1006,7 @@ pub(crate) fn estimate_in_tx(
     let depreciation_total = match options.depreciation_total {
         Some(amount) => amount,
         None => {
-            let schedule = depreciation_year(conn, year)?;
+            let schedule = depreciation_year_on(conn, year, asset_date)?;
             warnings.extend(schedule.warnings);
             schedule.business_total
         }

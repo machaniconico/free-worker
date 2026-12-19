@@ -250,6 +250,32 @@ pub fn dispatch(
             crate::services::pending_deletions::route(conn, m, rest, &query, body_val, ACTOR, chrono::Utc::now().timestamp_millis()).unwrap_or_else(ApiResponse::from_error),
         (m, ["attachment-inbox", rest @ ..]) =>
             crate::services::attachment_inbox::route(conn, &ctx.data_dir, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
+        ("GET", ["closing", "preflight"]) => wrap((|| {
+            use crate::services::year_end_close;
+            let year = parse_year_query(query.get("year")).ok().flatten()
+                .ok_or_else(|| CoreError::validation_coded("invalid_year", "invalid_year"))?;
+            let format = query.get("format").map(|s| year_end_close::parse_format(s)).transpose()?;
+            let as_of = query.get("asOf").cloned().unwrap_or_else(today_iso);
+            year_end_close::preflight(conn, year, format, &as_of)
+        })()),
+        ("GET", ["accountant-pack", "preview"]) => wrap((|| {
+            if ["passphrase", "outDir", "path", "filePath", "dir"].iter().any(|k| query.contains_key(*k)) {
+                return Err(CoreError::validation_coded("pack_param_not_allowed", "pack_param_not_allowed"));
+            }
+            if query.keys().any(|k| !matches!(k.as_str(), "year" | "format" | "includeEncryptedEvidence" | "asOf")) {
+                return Err(CoreError::validation("invalid_payload"));
+            }
+            let year = parse_year_query(query.get("year")).ok().flatten()
+                .ok_or_else(|| CoreError::validation_coded("invalid_year", "invalid_year"))?;
+            let format = query.get("format").map(String::as_str).unwrap_or_default();
+            let include = match query.get("includeEncryptedEvidence").map(String::as_str) {
+                None | Some("false") => false,
+                Some("true") => true,
+                _ => return Err(CoreError::validation("invalid_payload")),
+            };
+            let as_of = query.get("asOf").cloned().unwrap_or_else(today_iso);
+            crate::services::accountant_pack::preview(conn, ctx, year, format, &as_of, include)
+        })()),
         (m, ["closing", "periods", rest @ ..]) =>
             period_guard::route(conn, ctx, m, rest, &query, body_val, ACTOR).unwrap_or_else(ApiResponse::from_error),
         (m, ["bank", rest @ ..]) =>
